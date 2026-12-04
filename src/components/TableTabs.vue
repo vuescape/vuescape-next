@@ -13,6 +13,8 @@
  * to the route that renders the report with that tab's table). The tab named by activeTabId is shown
  * initially, or else the first tab with a table.
  *
+ * A tab's badge, e.g. how many items it holds, is shown after its label.
+ *
  * @prop {TableTabsProps} - the TableTabs props
  *
  */
@@ -20,6 +22,7 @@ export default {}
 </script>
 
 <script lang="ts" setup>
+import Badge from 'primevue/badge'
 import Tab from 'primevue/tab'
 import TabList from 'primevue/tablist'
 import TabPanel from 'primevue/tabpanel'
@@ -33,6 +36,7 @@ import { useRouter } from 'vue-router'
 import { useRetainedField } from '../composables/useRetainedField'
 import type { TableTabsProps } from '../models/componentProps/TableTabsProps'
 import type { Action } from '../models/dynamic-ui/actions/Action'
+import type { BadgeSeverity } from '../models/dynamic-ui/BadgeSeverity'
 import { handleNavigationActionAsync } from '../models/dynamic-ui/actions/ActionHandlers'
 import { ReportPaneKind } from '../models/feature/ReportPaneKind'
 import { useActionStore } from '../stores/useActionStore'
@@ -81,6 +85,12 @@ function getInitialScrollPosition(tabId: string) {
   return result
 }
 
+// A badge without a severity ('none', null or not given) is shown in contrast, as BadgeSeverity describes
+function badgeSeverity(severity: BadgeSeverity | undefined) {
+  const result = !severity || severity === 'none' ? 'contrast' : severity
+  return result
+}
+
 function setEntity(event: SelectChangeEvent) {
   selectedEntity.value = event?.value?.id ?? null
 }
@@ -121,7 +131,16 @@ watch(activeTab, async (tabId) => {
   <Tabs v-model:value="activeTab" :lazy="true">
     <div class="flex items-center justify-between" v-if="props.tabs.length > 1 || props.selectComponent">
       <TabList>
-        <Tab v-for="tab in props.tabs" :key="tab.id" :value="tab.id">{{ tab.label }}</Tab>
+        <Tab v-for="tab in props.tabs" :key="tab.id" :value="tab.id">
+          <span class="inline-flex items-center gap-2">
+            {{ tab.label }}
+            <Badge
+              v-if="tab.badge"
+              :value="tab.badge.text"
+              :severity="badgeSeverity(tab.badge.severity)"
+            />
+          </span>
+        </Tab>
       </TabList>
       <div class="mr-5" v-if="props.selectComponent">
         <VuescapeSelect

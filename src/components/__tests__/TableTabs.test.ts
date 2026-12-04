@@ -366,6 +366,71 @@ describe('TableTabsComponent', () => {
     })
   })
 
+  describe('badges', () => {
+    it("shows a tab's badge after its label, in its severity", async () => {
+      // Arrange
+      const props: TableTabsProps = {
+        id: 'testTabSet',
+        tabs: [
+          { id: 'tab1', label: 'Parsing', table, badge: { text: '12', severity: 'warn' } },
+          { id: 'tab2', label: 'Mapping', table }
+        ]
+      }
+
+      // Act
+      wrapper = createWrapper(props)
+      await flushPromises()
+      await nextTick()
+
+      // Assert
+      const tabButtons = wrapper.findAll('button.p-tab')
+      const badge = tabButtons[0].find('.p-badge')
+      expect(badge.text()).toBe('12')
+      expect(badge.classes()).toContain('p-badge-warn')
+      expect(tabButtons[0].text()).toBe('Parsing 12')
+      expect(tabButtons[1].find('.p-badge').exists()).toBe(false)
+    })
+
+    it.each([undefined, null, 'none' as const])(
+      'shows a badge with severity %s in contrast',
+      async (severity) => {
+        // Arrange
+        const props: TableTabsProps = {
+          id: 'testTabSet',
+          tabs: [
+            { id: 'tab1', label: 'Parsing', table, badge: { text: '3', severity } },
+            { id: 'tab2', label: 'Mapping', table }
+          ]
+        }
+
+        // Act
+        wrapper = createWrapper(props)
+        await flushPromises()
+        await nextTick()
+
+        // Assert
+        expect(wrapper.find('.p-badge').classes()).toContain('p-badge-contrast')
+      }
+    )
+
+    it("updates a tab's badge when new tabs arrive, e.g. a refresh", async () => {
+      // Arrange
+      const tabs = (count: string) => [
+        { id: 'tab1', label: 'Parsing', table, badge: { text: count } },
+        { id: 'tab2', label: 'Mapping', table }
+      ]
+      wrapper = createWrapper({ id: 'testTabSet', tabs: tabs('12') })
+      await flushPromises()
+
+      // Act
+      await wrapper.setProps({ tabs: tabs('11') })
+      await flushPromises()
+
+      // Assert
+      expect(wrapper.find('.p-badge').text()).toBe('11')
+    })
+  })
+
   describe('deferred tabs', () => {
     const deferredTab = (id: string) => ({
       id,

@@ -9,6 +9,15 @@
  * - `'warn'`: Indicates a warning that requires attention.
  * - `'danger'`: Indicates a dangerous or error state.
  * - `'contrast'`: Indicates to display using high contrast such as black and white.
- * - `null`: Indicates no severity level. Will default to 'contrast'
+ * - `'none'` or `null`: Indicates no severity level. Will default to 'contrast'. vuescape-dotnet's BadgeSeverity.None
+ *   is sent as 'none'.
  */
-export type BadgeSeverity = 'secondary' | 'info' | 'success' | 'warn' | 'danger' | 'contrast' | null
+export type BadgeSeverity =
+  | 'secondary'
+  | 'info'
+  | 'success'
+  | 'warn'
+  | 'danger'
+  | 'contrast'
+  | 'none'
+  | null
