@@ -5,6 +5,7 @@ import type { ActionStore } from '../../../stores/useActionStore'
 import { ReportPaneKind } from '../../feature/ReportPaneKind'
 import type { Action } from './Action'
 import type { DownloadAction } from './DownloadAction'
+import type { InvokeAction } from './InvokeAction'
 import type { NavigationAction } from './NavigationAction'
 import type { NoAction } from './NoAction'
 
@@ -13,18 +14,26 @@ import type { NoAction } from './NoAction'
  * @param state - The state of the action store containing the action to be handled.
  * @param router - The router instance used for navigation actions.
  * @param loadReport - A function to load a report given a URL.
+ * @param invokeAsync - OPTIONAL function that sends an invoke action's request and shows its result; the host supplies
+ * it, as only the host knows how to call its API (e.g. with authorization) and what to reload afterwards.
  * @returns A promise that resolves when the action has been handled.
- * @throws Will throw an error if the action type is unknown.
+ * @throws Will throw an error if the action type is unknown, or it is an invoke action and there is no invokeAsync.
  */
 export async function handleActionAsync(
   state: { action: Action; paneKind: ReportPaneKind },
   router: Router,
-  loadReport: (url: string) => Promise<void>
+  loadReport: (url: string) => Promise<void>,
+  invokeAsync?: (action: InvokeAction) => Promise<void>
 ): Promise<void> {
   if (state.action.typeName === 'action.navigate') {
     await handleNavigationActionAsync(state.action, state.paneKind, router, loadReport)
   } else if (state.action.typeName === 'action.download') {
     handleDownloadActionAsync(state.action, loadReport)
+  } else if (state.action.typeName === 'action.invoke') {
+    if (!invokeAsync) {
+      throw new Error('No handler for action.invoke: ' + state.action.payload.url)
+    }
+    await invokeAsync(state.action)
   } else if (state.action.typeName === 'action.noAction') {
     handleNoAction(state.action, state.paneKind)
   } else {
