@@ -43,6 +43,33 @@ export function getInitiallyExpandedRowIds(rows: ReadonlyArray<TableRow>): Set<s
 }
 
 /**
+ * The ids of the rows to show expanded when the same table gets new rows, e.g. a refresh: a row that was already in
+ * the table keeps the user's choice; a new row starts as it says.
+ *
+ * @param previousRows - The table's rows before.
+ * @param previousExpandedRowIds - The ids of the rows expanded before.
+ * @param rows - The table's new rows.
+ */
+export function getRetainedExpandedRowIds(
+  previousRows: ReadonlyArray<TableRow>,
+  previousExpandedRowIds: ReadonlySet<string>,
+  rows: ReadonlyArray<TableRow>,
+): Set<string> {
+  const previousRowIds = new Set(getAllRows(previousRows).map((row) => row.id))
+  const initiallyExpandedRowIds = getInitiallyExpandedRowIds(rows)
+  return new Set(
+    getAllRows(rows)
+      .filter((row) => getChildRows(row).length > 0)
+      .filter((row) =>
+        previousRowIds.has(row.id)
+          ? previousExpandedRowIds.has(row.id)
+          : initiallyExpandedRowIds.has(row.id),
+      )
+      .map((row) => row.id),
+  )
+}
+
+/**
  * The rows to show, parents before their children, with the children of collapsed rows left out.
  *
  * @param rows - The top-level rows.

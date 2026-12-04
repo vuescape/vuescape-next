@@ -328,6 +328,42 @@ describe('TableTabsComponent', () => {
         .map((button: any) => button.attributes('aria-selected'))
       expect(selected).toEqual(['true', 'false'])
     })
+
+    it('keeps the selected tab when new tabs arrive, e.g. a refresh', async () => {
+      // Arrange
+      wrapper = createWrapper({ id: 'testTabSet', tabs: [tableTab('tab1'), tableTab('tab2')] })
+      await flushPromises()
+      await wrapper.findAll('button.p-tab')[1].trigger('click')
+      await flushPromises()
+
+      // Act
+      await wrapper.setProps({ tabs: [tableTab('tab1'), tableTab('tab2'), tableTab('tab3')] })
+      await flushPromises()
+
+      // Assert
+      const selected = wrapper
+        .findAll('button.p-tab')
+        .map((button: any) => button.attributes('aria-selected'))
+      expect(selected).toEqual(['false', 'true', 'false'])
+    })
+
+    it('selects the default tab when new tabs no longer have the selected one', async () => {
+      // Arrange
+      wrapper = createWrapper({ id: 'testTabSet', tabs: [tableTab('tab1'), tableTab('tab2')] })
+      await flushPromises()
+      await wrapper.findAll('button.p-tab')[1].trigger('click')
+      await flushPromises()
+
+      // Act
+      await wrapper.setProps({ tabs: [tableTab('tab1'), tableTab('tab3')] })
+      await flushPromises()
+
+      // Assert
+      const selected = wrapper
+        .findAll('button.p-tab')
+        .map((button: any) => button.attributes('aria-selected'))
+      expect(selected).toEqual(['true', 'false'])
+    })
   })
 
   describe('deferred tabs', () => {

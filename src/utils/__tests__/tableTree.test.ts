@@ -6,6 +6,7 @@ import {
   flattenVisibleRows,
   getAllRows,
   getInitiallyExpandedRowIds,
+  getRetainedExpandedRowIds,
   isTree,
   resolveFieldPath,
   sortTree,
@@ -45,6 +46,31 @@ describe('getInitiallyExpandedRowIds', () => {
 
     // Assert
     expect([...actual]).toEqual(['a', 'a1'])
+  })
+})
+
+describe('getRetainedExpandedRowIds', () => {
+  it("should keep the user's choice for rows already in the table and start new rows as they say", () => {
+    // Arrange: the user collapsed a (which started expanded) and expanded a1
+    const previousRows = [row('a', [row('a1', [row('a1x')])], true)]
+    const previousExpandedRowIds = new Set(['a1'])
+    const rows = [
+      row('a', [row('a1', [row('a1x')])], true),
+      row('c', [row('c1')], true),
+      row('d', [row('d1')]),
+    ]
+
+    // Act
+    const actual = getRetainedExpandedRowIds(previousRows, previousExpandedRowIds, rows)
+
+    // Assert
+    expect([...actual]).toEqual(['a1', 'c'])
+  })
+
+  it('should leave out an expanded row that no longer has child rows', () => {
+    const actual = getRetainedExpandedRowIds([row('a', [row('a1')])], new Set(['a']), [row('a')])
+
+    expect([...actual]).toEqual([])
   })
 })
 

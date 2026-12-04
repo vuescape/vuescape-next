@@ -29,6 +29,7 @@ import {
   flattenVisibleRows,
   getAllRows,
   getInitiallyExpandedRowIds,
+  getRetainedExpandedRowIds,
   isTree,
   resolveFieldPath,
   sortTree,
@@ -163,10 +164,14 @@ const treeSort = ref<{ field: string; order: number } | null>(null)
 watch(
   [() => props.rows, () => props.columns, () => props.id],
   ([newRows, newColumns, id]) => {
+    // The same table with new rows (e.g. a refresh) keeps the user's expanded rows; another table starts afresh
+    expandedRowIds.value =
+      id === localState.id
+        ? getRetainedExpandedRowIds(localState.rows, expandedRowIds.value, newRows)
+        : getInitiallyExpandedRowIds(newRows)
     localState.rows = [...newRows]
     localState.columns = [...newColumns]
     localState.id = id
-    expandedRowIds.value = getInitiallyExpandedRowIds(newRows)
 
     initializeColumnIdToSortFieldMap()
   },

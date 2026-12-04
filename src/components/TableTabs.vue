@@ -45,12 +45,15 @@ const props = defineProps<TableTabsProps>()
 const actionStore = useActionStore()
 const router = useRouter()
 
-const initialTabId =
-  (
-    props.tabs.find((tab) => tab.id === props.activeTabId) ??
-    props.tabs.find((tab) => tab.table) ??
-    props.tabs[0]
-  )?.id ?? 'default'
+// The tab named by activeTabId, else the first with a table, else the first
+function getDefaultTabId(tabs: TableTabsProps['tabs']) {
+  const result =
+    (tabs.find((tab) => tab.id === props.activeTabId) ?? tabs.find((tab) => tab.table) ?? tabs[0])
+      ?.id ?? 'default'
+  return result
+}
+
+const initialTabId = getDefaultTabId(props.tabs)
 const queryKey = 'tab'
 
 // Auto: if route.meta.retainQuery is true, this will sync to URL+store.
@@ -95,6 +98,16 @@ async function performActionAsync(action: Action) {
     actionStore.dispatch(action)
   }
 }
+
+// New tabs with the same ID (e.g. a refresh, see PaneComponentRenderer) keep the selected tab, unless it's gone
+watch(
+  () => props.tabs,
+  (tabs) => {
+    if (!tabs.some((tab) => tab.id === activeTab.value)) {
+      activeTab.value = getDefaultTabId(tabs)
+    }
+  },
+)
 
 watch(activeTab, async (tabId) => {
   const action = props.tabs.find((tab) => tab.id === tabId)?.onSelectAction

@@ -111,6 +111,25 @@ const eventListeners = computed(() => {
 })
 
 /**
+ * The component types that follow changes to their props, e.g. new rows, so a new payload with the same ID updates
+ * them in place and keeps what the user has done to them: the selected tab, sort, scroll position and expanded rows.
+ * Other types read some props only when created, so any change to their payload creates them again.
+ */
+const typeNamesUpdatedInPlace: ReadonlyArray<PaneComponent['typeName']> = [
+  'component.table',
+  'component.tableTabs',
+]
+
+/** The rendered component's key: changes when the component must be created again */
+const componentKey = computed(() => {
+  const { typeName, payload } = props.component
+  const id: unknown = (payload as { id?: unknown } | undefined)?.id
+  return typeNamesUpdatedInPlace.includes(typeName) && typeof id === 'string' && id
+    ? `${typeName}-${id}`
+    : `${typeName}-${fastHash(payload)}`
+})
+
+/**
  * Loads a component by type, handling caching and error states.
  */
 async function loadComponentType(newType: PaneComponent['typeName']) {
@@ -242,7 +261,7 @@ function onComponentUpdate(componentType: PaneComponent['typeName'], payload: an
   <component
     v-else
     :is="resolvedComponent"
-    :key="`${component.typeName}-${fastHash(component.payload)}`"
+    :key="componentKey"
     v-bind="component.payload"
     v-on="eventListeners"
   />
