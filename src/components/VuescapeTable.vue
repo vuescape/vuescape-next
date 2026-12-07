@@ -11,15 +11,30 @@ export default {}
 </script>
 
 <script setup lang="ts">
+import { watchDebounced } from '@vueuse/core'
+import Button from 'primevue/button'
 import Column from 'primevue/column'
 import ColumnGroup from 'primevue/columngroup'
 import DataTable from 'primevue/datatable'
+import IconField from 'primevue/iconfield'
+import InputIcon from 'primevue/inputicon'
+import InputText from 'primevue/inputtext'
 import Row from 'primevue/row'
 import type { DataTableSortEvent, DataTableStateEvent } from 'primevue/datatable'
 import type { VuescapeTableProps } from '../models/componentProps/VuescapeTableProps'
 import type { TableRow } from '../models/dynamic-ui/TableRow'
 
 import PaneComponentRenderer from './PaneComponentRenderer.vue'
+import TableColumnFilter from './TableColumnFilter.vue'
+import {
+  createRowFilter,
+  FILTER_TEXT_DELAY_MS,
+  filterTree,
+  getCategoryOptions,
+  getFilterMode,
+  getRowCountText,
+} from '../utils/tableFilter'
+import type { ColumnFilter, FilteredRows } from '../utils/tableFilter'
 import { APPEND_ONLY_MAX_CELLS, getSpaceBelow, SPLIT_PANE_CLASS } from '../utils/tableLayout'
 import type { ColumnPassThroughMethodOptions, ColumnPassThroughOptions } from 'primevue/column'
 import { getBodyCellAttributes, getHeaderRows, getSpannedCells } from '../utils/tableHeaderRows'
@@ -177,6 +192,69 @@ watch(
   },
   { deep: shouldDeepWatch }, // Deep watch can be disabled for large datasets via prop or inject
 )
+
+// The search as typed, and as applied once the user stops typing
+const searchText = ref('')
+const search = ref('')
+watchDebounced(
+  searchText,
+  (text) => {
+    search.value = text
+  },
+  { debounce: FILTER_TEXT_DELAY_MS },
+)
+
+// What the user has chosen in the columns' filters, by column id. Kept when the table gets new rows (e.g. a refresh).
+const columnIdToFilterMap = ref<Record<string, ColumnFilter>>({})
+
+const filterableColumns = computed(() => localState.columns.filter((column) => column.isFilterable))
+const hasToolbar = computed(() => !!props.isSearchable || filterableColumns.value.length > 0)
+
+// Null when neither the search nor a filter leaves a row out
+const rowFilter = computed(() =>
+  createRowFilter(
+    localState.columns,
+    props.isSearchable ? search.value : '',
+    columnIdToFilterMap.value,
+  ),
+)
+const isFiltered = computed(() => rowFilter.value !== null)
+const filteredRows = computed((): FilteredRows =>
+  rowFilter.value
+    ? filterTree(localState.rows, rowFilter.value)
+    : { rows: localState.rows, ancestorRowIds: new Set() },
+)
+const rowCountText = computed(() =>
+  getRowCountText(filteredRows.value.rows.length, localState.rows.length, isFiltered.value),
+)
+
+// The values each category filter offers, from all the rows rather than the ones shown, so picking one keeps the rest
+const columnIdToCategoryOptionsMap = computed(
+  () =>
+    new Map(
+      filterableColumns.value
+        .filter((column) => getFilterMode(column) === 'category')
+        .map((column) => [column.id, getCategoryOptions(localState.rows, column.id)]),
+    ),
+)
+
+// What a column is called, for its filter's accessible name: its heading in the header's bottom row
+function getColumnLabel(column: TableColumn): string {
+  const bottomHeaderRow = headerRows.value[headerRows.value.length - 1]
+  const result = bottomHeaderRow?.cells[column.id]?.displayValue || column.headerText || column.id
+  return result
+}
+
+function setColumnFilter(columnId: string, filter: ColumnFilter) {
+  columnIdToFilterMap.value = { ...columnIdToFilterMap.value, [columnId]: filter }
+}
+
+// At once, rather than once the search would apply
+function clearFilters() {
+  searchText.value = ''
+  search.value = ''
+  columnIdToFilterMap.value = {}
+}
 
 // Counts every row of a tree, not just the visible ones, so expanding rows can't switch the scroller's mode
 const virtualScrollerOptions = computed(() => ({
@@ -517,7 +595,8 @@ function enhanceRow(row: TableRow): TableRow {
   return row
 }
 
-const enhancedRows = computed(() => localState.rows.map(enhanceRow))
+// The rows the search and filters keep
+const enhancedRows = computed(() => filteredRows.value.rows.map(enhanceRow))
 
 /**
  * The rows the DataTable shows: a flat table's as they are (DataTable sorts them), a tree table's sorted within
@@ -593,6 +672,15 @@ function updateFrozenCellOffsets() {
 }
 
 watch(tableRows, updateFrozenCellOffsets, { flush: 'post' })
+
+// A row the search or filters keep only for its child rows opens, so its matches show. The user can close it again:
+// only a change to the search or filters opens rows, not new rows (e.g. a refresh).
+watch(rowFilter, () => {
+  const { ancestorRowIds } = filteredRows.value
+  if (ancestorRowIds.size) {
+    expandedRowIds.value = new Set([...expandedRowIds.value, ...ancestorRowIds])
+  }
+})
 </script>
 
 <template>
@@ -607,6 +695,27 @@ watch(tableRows, updateFrozenCellOffsets, { flush: 'post' })
     -->
 
   <div class="vuescape-table">
+    <!-- Above the table's container, so the table measures its height from below it (updateTableHeight) -->
+    <div v-if="hasToolbar" class="vuescape-table__toolbar">
+      <IconField v-if="props.isSearchable">
+        <InputIcon class="fa-light fa-magnifying-glass" />
+        <InputText
+          v-model="searchText"
+          aria-label="Search the table"
+          placeholder="Search"
+          size="small"
+        />
+      </IconField>
+      <Button
+        v-if="isFiltered"
+        label="Clear filters"
+        severity="secondary"
+        size="small"
+        text
+        @click="clearFilters"
+      />
+      <span class="vuescape-table__row-count" aria-live="polite">{{ rowCountText }}</span>
+    </div>
     <!-- The footnotes are below the table's container, so the table measures them as space below it (updateTableHeight) -->
     <div class="vuescape-table__container" ref="tableWrapperRef">
       <DataTable
@@ -705,7 +814,11 @@ watch(tableRows, updateFrozenCellOffsets, { flush: 'post' })
            The column groups' keys are their own: DataTable takes a keyed child of its slot to hold every column with
            an ancestor of the same key, so v-if's automatic keys (0, 1, ...) could match one far up the page and show
            every column twice. -->
-        <ColumnGroup v-if="headerRows.length" key="vuescape-table-header-rows" type="header">
+        <ColumnGroup
+          v-if="headerRows.length || filterableColumns.length"
+          key="vuescape-table-header-rows"
+          type="header"
+        >
           <Row v-for="(headerRow, rowIndex) in headerRows" :key="headerRow.id">
             <Column
               v-for="{ column, cell, colspan } in getSpannedCells(headerRow, localState.columns)"
@@ -716,6 +829,21 @@ watch(tableRows, updateFrozenCellOffsets, { flush: 'post' })
               :headerStyle="cell.cssStyles"
               v-bind="getSortProps(column, rowIndex, colspan)"
             />
+          </Row>
+          <!-- The columns' filters, below their headings, so they stay in place when the rows scroll -->
+          <Row v-if="filterableColumns.length" key="vuescape-table-filter-row">
+            <Column v-for="column in localState.columns" :key="column.id" :frozen="column.isFrozen">
+              <template #header>
+                <TableColumnFilter
+                  v-if="column.isFilterable"
+                  :column="column"
+                  :label="getColumnLabel(column)"
+                  :options="columnIdToCategoryOptionsMap.get(column.id) ?? []"
+                  :filter="columnIdToFilterMap[column.id]"
+                  @update:filter="setColumnFilter(column.id, $event)"
+                />
+              </template>
+            </Column>
           </Row>
         </ColumnGroup>
 
@@ -740,6 +868,19 @@ watch(tableRows, updateFrozenCellOffsets, { flush: 'post' })
 </template>
 
 <style>
+/* The search on the left and the row count on the right */
+.vuescape-table__toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+  margin-bottom: 0.5rem;
+}
+.vuescape-table__row-count {
+  margin-left: auto;
+  color: var(--p-text-muted-color);
+  font-size: 0.875rem;
+}
 .vuescape-table__footnotes {
   margin-top: 0.5rem;
   color: var(--p-text-muted-color);

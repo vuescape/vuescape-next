@@ -1,0 +1,227 @@
+import type { TableCell } from '../models/dynamic-ui/TableCell'
+import type { TableColumn } from '../models/dynamic-ui/TableColumn'
+import type { TableRow } from '../models/dynamic-ui/TableRow'
+
+/**
+ * What the user has chosen in a column's filter, by the column's filter mode (see getFilterMode):
+ * - string: text the cell's shown value contains, in any case
+ * - category: the shown values to keep
+ * - date: the first and last day to keep, either of them open
+ * - boolean: the value to keep
+ */
+export type ColumnFilter =
+  | { mode: 'string'; text: string }
+  | { mode: 'category'; values: ReadonlyArray<string> }
+  | { mode: 'date'; from: Date | null; to: Date | null }
+  | { mode: 'boolean'; value: boolean | null }
+
+export type ColumnFilterMode = ColumnFilter['mode']
+
+/**
+ * How long after the user stops typing a search or a text filter applies, so the rows don't change at every key.
+ */
+export const FILTER_TEXT_DELAY_MS = 300
+
+/**
+ * The rows a filter keeps, and the rows kept only for their child rows, which are shown expanded so the matches show.
+ */
+export interface FilteredRows {
+  rows: Array<TableRow>
+  ancestorRowIds: Set<string>
+}
+
+/**
+ * A column's filter mode. A filterable column without one filters on its text.
+ */
+export function getFilterMode(column: TableColumn): ColumnFilterMode {
+  return column.filterMode ?? 'string'
+}
+
+/**
+ * Whether a filter leaves any row out. A filter with nothing chosen keeps every row.
+ */
+export function isColumnFilterActive(filter: ColumnFilter | undefined): boolean {
+  switch (filter?.mode) {
+    case 'string':
+      return filter.text.trim() !== ''
+    case 'category':
+      return filter.values.length > 0
+    case 'date':
+      return filter.from !== null || filter.to !== null
+    case 'boolean':
+      return filter.value !== null
+    default:
+      return false
+  }
+}
+
+/**
+ * The words of a search, in lower case. A row matches the search when it has every word.
+ */
+export function getKeywords(search: string): Array<string> {
+  return search.toLowerCase().split(/\s+/).filter(Boolean)
+}
+
+// The text a cell shows. VuescapeTable stands in a null character for a blank value, so blanks sort first.
+function getCellText(cell: TableCell | undefined): string {
+  const result = cell?.displayValue ?? ''
+  return result === '\u0000' ? '' : result
+}
+
+/**
+ * Whether each word appears in the shown text of one of the row's cells (the row's own, not its child rows').
+ */
+export function matchesKeywords(
+  row: TableRow,
+  columns: ReadonlyArray<TableColumn>,
+  keywords: ReadonlyArray<string>,
+): boolean {
+  const texts = columns.map((column) => getCellText(row.cells[column.id]).toLowerCase())
+  return keywords.every((keyword) => texts.some((text) => text.includes(keyword)))
+}
+
+const isoDatePattern = /^\d{4}-\d{2}-\d{2}/
+
+/**
+ * A cell's date: its comparable date, or its comparable text when that is an ISO 8601 date, as a server sends a
+ * date column to sort it. Null when it has neither.
+ */
+export function getCellDate(cell: TableCell | undefined): Date | null {
+  const comparableValue = cell?.comparableValue
+  const value =
+    comparableValue?.dateValue ??
+    (isoDatePattern.test(comparableValue?.stringValue ?? '') ? comparableValue?.stringValue : null)
+  if (value == null) {
+    return null
+  }
+
+  const result = new Date(value)
+  return Number.isNaN(result.getTime()) ? null : result
+}
+
+function getStartOfDay(date: Date): Date {
+  return new Date(date.getFullYear(), date.getMonth(), date.getDate())
+}
+
+function getEndOfDay(date: Date): Date {
+  return new Date(date.getFullYear(), date.getMonth(), date.getDate(), 23, 59, 59, 999)
+}
+
+/**
+ * Whether a cell passes a column's filter. A filter with nothing chosen passes every cell.
+ */
+export function matchesColumnFilter(cell: TableCell | undefined, filter: ColumnFilter): boolean {
+  if (!isColumnFilterActive(filter)) {
+    return true
+  }
+
+  switch (filter.mode) {
+    case 'string':
+      return getCellText(cell).toLowerCase().includes(filter.text.trim().toLowerCase())
+    case 'category':
+      return filter.values.includes(getCellText(cell))
+    case 'date': {
+      const date = getCellDate(cell)
+      return (
+        date !== null &&
+        (filter.from === null || date >= getStartOfDay(filter.from)) &&
+        (filter.to === null || date <= getEndOfDay(filter.to))
+      )
+    }
+    case 'boolean':
+      return cell?.comparableValue?.booleanValue === filter.value
+  }
+}
+
+/**
+ * Whether a row matches a search and its columns' filters, or null when neither leaves any row out.
+ *
+ * @param columns - The table's columns. Only the filterable ones' filters apply.
+ * @param search - What the user searched for. Empty when the table has no search.
+ * @param columnIdToFilterMap - The columns' filters, by column id.
+ */
+export function createRowFilter(
+  columns: ReadonlyArray<TableColumn>,
+  search: string,
+  columnIdToFilterMap: Readonly<Record<string, ColumnFilter>>,
+): ((row: TableRow) => boolean) | null {
+  const keywords = getKeywords(search)
+  const activeFilters = columns
+    .filter((column) => column.isFilterable)
+    .map((column) => ({ columnId: column.id, filter: columnIdToFilterMap[column.id] }))
+    .filter(({ filter }) => isColumnFilterActive(filter))
+
+  if (!keywords.length && !activeFilters.length) {
+    return null
+  }
+
+  return (row) =>
+    matchesKeywords(row, columns, keywords) &&
+    activeFilters.every(({ columnId, filter }) => matchesColumnFilter(row.cells[columnId], filter))
+}
+
+/**
+ * The rows a filter keeps. A matching row keeps all its child rows. A row that doesn't match is kept with only those
+ * of its child rows that match or lead to a match, and is listed in ancestorRowIds.
+ */
+export function filterTree(
+  rows: ReadonlyArray<TableRow>,
+  isMatch: (row: TableRow) => boolean,
+): FilteredRows {
+  const ancestorRowIds = new Set<string>()
+
+  const filterRows = (rowsToFilter: ReadonlyArray<TableRow>): Array<TableRow> =>
+    rowsToFilter.flatMap((row) => {
+      if (isMatch(row)) {
+        return [row]
+      }
+
+      const childRows = row.childRows?.length ? filterRows(row.childRows) : []
+      if (!childRows.length) {
+        return []
+      }
+
+      ancestorRowIds.add(row.id)
+      return [{ ...row, childRows }]
+    })
+
+  const result: FilteredRows = { rows: filterRows(rows), ancestorRowIds }
+  return result
+}
+
+const collator = new Intl.Collator(undefined, { numeric: true })
+
+/**
+ * The values a category filter offers for a column: each value its cells show, child rows' included, once, in order.
+ * Blank cells offer none.
+ */
+export function getCategoryOptions(rows: ReadonlyArray<TableRow>, columnId: string): Array<string> {
+  const values = new Set<string>()
+  const addValues = (rowsToRead: ReadonlyArray<TableRow>) => {
+    for (const row of rowsToRead) {
+      const text = getCellText(row.cells[columnId])
+      if (text !== '') {
+        values.add(text)
+      }
+      addValues(row.childRows ?? [])
+    }
+  }
+  addValues(rows)
+
+  const result = [...values].sort(collator.compare)
+  return result
+}
+
+/**
+ * How many rows a table shows, e.g. "12 rows", or "3 of 12 rows" when a search or filter leaves some out. Counts
+ * top-level rows.
+ */
+export function getRowCountText(
+  shownCount: number,
+  totalCount: number,
+  isFiltered: boolean,
+): string {
+  const noun = totalCount === 1 ? 'row' : 'rows'
+  const total = totalCount.toLocaleString()
+  return isFiltered ? `${shownCount.toLocaleString()} of ${total} ${noun}` : `${total} ${noun}`
+}

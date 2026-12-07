@@ -52,6 +52,14 @@ export interface VuescapeTableProps {
   appearance?: TableAppearance | null
 
   /**
+   * Whether the table has a search box above it. A row matches when each word searched for is in one of its cells'
+   * shown values, in any case. The search, like the columns' filters (TableColumn.isFilterable), applies to the rows
+   * the table has, with a count of the rows it shows.
+   * Undefined or null: no search box.
+   */
+  isSearchable?: boolean | null
+
+  /**
    * The initial scroll position of the table.
    * @default 0
    */

@@ -1,12 +1,20 @@
 import { mount } from '@vue/test-utils'
-import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { nextTick, ref } from 'vue'
 import type { TableAppearance, TableColumn } from '../../models'
 import type { TableRow } from '../../models/dynamic-ui/TableRow'
 import { COVERED_BODY_CELL_CLASS } from '../../utils/tableHeaderRows'
 import { APPEND_ONLY_MAX_CELLS, FALLBACK_SPACE_BELOW_TABLE } from '../../utils/tableLayout'
+import type { VuescapeTableProps } from '../../models/componentProps/VuescapeTableProps'
+import { FILTER_TEXT_DELAY_MS } from '../../utils/tableFilter'
 import { VuescapeTableScrollHeightKey } from '../injectionKeys'
+import Button from 'primevue/button'
+import PrimeVue from 'primevue/config'
 import DataTable from 'primevue/datatable'
+import DatePicker from 'primevue/datepicker'
+import MultiSelect from 'primevue/multiselect'
+import Select from 'primevue/select'
+import TableColumnFilter from '../TableColumnFilter.vue'
 import VuescapeTable from '../VuescapeTable.vue'
 
 const columns = ref<Array<TableColumn>>([
@@ -956,5 +964,226 @@ describe('VuescapeTable.vue as a tree', () => {
     // PrimeVue's own classes stay
     expect(totalCells[0].classes('p-datatable-frozen-column')).toBe(true)
     expect(totalCells[2].text()).toBe('1')
+  })
+})
+
+describe('VuescapeTable.vue search and filters', () => {
+  const queueColumns: Array<TableColumn> = [
+    { id: 'name', headerText: 'Name', isFilterable: true },
+    { id: 'state', headerText: 'State', isFilterable: true, filterMode: 'category' },
+    { id: 'modified', headerText: 'Modified', isFilterable: true, filterMode: 'date' },
+    { id: 'onHold', headerText: 'On hold', isFilterable: true, filterMode: 'boolean' },
+    { id: 'notes', headerText: 'Notes' },
+  ]
+
+  function queueRow(
+    id: string,
+    name: string,
+    state: string,
+    modified: string,
+    onHold: boolean,
+    childRows?: Array<TableRow>,
+  ): TableRow {
+    return {
+      id,
+      cells: {
+        name: { displayValue: name },
+        state: { displayValue: state },
+        modified: { displayValue: modified, comparableValue: { stringValue: modified } },
+        onHold: { displayValue: onHold ? 'Yes' : 'No', comparableValue: { booleanValue: onHold } },
+        notes: { displayValue: `Notes on ${name}` },
+      },
+      childRows,
+    }
+  }
+
+  const queueRows = [
+    queueRow('1', 'Acme Hotels', 'Parsing', '2026-12-01T15:30:00', false),
+    queueRow('2', 'Birch Inns', 'Failed', '2026-12-03T09:00:00', true),
+    queueRow('3', 'Cedar Lodge', 'Parsing', '2026-12-05T10:00:00', false),
+  ]
+
+  function mountQueue(props: Partial<VuescapeTableProps> = {}) {
+    return mount(VuescapeTable, {
+      props: {
+        id: 'queue-table',
+        columns: queueColumns,
+        rows: queueRows,
+        initialScrollPosition: 0,
+        ...props,
+      },
+      global: { plugins: [PrimeVue] },
+    })
+  }
+
+  function getShownRowIds(wrapper: ReturnType<typeof mountQueue>) {
+    return (wrapper.findComponent(DataTable).props('value') as Array<TableRow>).map((row) => row.id)
+  }
+
+  function getRowCount(wrapper: ReturnType<typeof mountQueue>) {
+    return wrapper.find('.vuescape-table__row-count').text()
+  }
+
+  beforeAll(() => {
+    global.ResizeObserver = class ResizeObserver {
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+    }
+  })
+  // The date filter's picker asks whether the screen is small, which jsdom can't answer
+  beforeEach(() => {
+    vi.stubGlobal('matchMedia', () => ({
+      matches: false,
+      addEventListener() {},
+      removeEventListener() {},
+    }))
+  })
+  afterEach(() => {
+    vi.useRealTimers()
+    vi.unstubAllGlobals()
+  })
+
+  it('should show no search, filters or row count when it has none', () => {
+    // Arrange
+    const columnsWithoutFilters = queueColumns.map((column) => ({ ...column, isFilterable: false }))
+
+    // Act
+    const wrapper = mountQueue({ columns: columnsWithoutFilters })
+
+    // Assert
+    expect(wrapper.find('.vuescape-table__toolbar').exists()).toBe(false)
+    expect(wrapper.findComponent(TableColumnFilter).exists()).toBe(false)
+  })
+
+  it('should search once the user stops typing, count the rows shown, and clear at once', async () => {
+    // Arrange
+    vi.useFakeTimers()
+    const wrapper = mountQueue({ isSearchable: true })
+    const searchBox = wrapper.find('input[aria-label="Search the table"]')
+    expect(getRowCount(wrapper)).toBe('3 rows')
+
+    // Act
+    await searchBox.setValue('notes PARSING')
+    await nextTick()
+
+    // Assert
+    expect(getShownRowIds(wrapper)).toEqual(['1', '2', '3'])
+
+    // Act
+    vi.advanceTimersByTime(FILTER_TEXT_DELAY_MS)
+    await nextTick()
+
+    // Assert
+    expect(getShownRowIds(wrapper)).toEqual(['1', '3'])
+    expect(getRowCount(wrapper)).toBe('2 of 3 rows')
+
+    // Act
+    await wrapper.findComponent(Button).trigger('click')
+
+    // Assert
+    expect(getShownRowIds(wrapper)).toEqual(['1', '2', '3'])
+    expect((searchBox.element as HTMLInputElement).value).toBe('')
+    expect(wrapper.findComponent(Button).exists()).toBe(false)
+  })
+
+  it('should not search when the table has no search box', () => {
+    const wrapper = mountQueue()
+
+    expect(wrapper.find('input[aria-label="Search the table"]').exists()).toBe(false)
+    expect(getRowCount(wrapper)).toBe('3 rows')
+  })
+
+  it("should put each filterable column's filter below its heading, by its filter mode", () => {
+    // Act
+    const wrapper = mountQueue()
+    const filters = wrapper.findAllComponents(TableColumnFilter)
+
+    // Assert
+    expect(filters.map((filter) => filter.props('label'))).toEqual([
+      'Name',
+      'State',
+      'Modified',
+      'On hold',
+    ])
+    expect(wrapper.find('input[aria-label="Filter Name"]').exists()).toBe(true)
+    expect(wrapper.findComponent(MultiSelect).props('options')).toEqual(['Failed', 'Parsing'])
+    expect(wrapper.findComponent(DatePicker).props('selectionMode')).toBe('range')
+    expect(wrapper.findComponent(Select).props('options')).toHaveLength(2)
+  })
+
+  it('should keep the rows that pass every filter', async () => {
+    // Arrange
+    vi.useFakeTimers()
+    const wrapper = mountQueue()
+
+    // Act
+    await wrapper.find('input[aria-label="Filter Name"]').setValue('e')
+    vi.advanceTimersByTime(FILTER_TEXT_DELAY_MS)
+    await nextTick()
+
+    // Assert
+    expect(getShownRowIds(wrapper)).toEqual(['1', '2', '3'])
+
+    // Act
+    wrapper.findComponent(MultiSelect).vm.$emit('update:modelValue', ['Parsing'])
+    await nextTick()
+
+    // Assert
+    expect(getShownRowIds(wrapper)).toEqual(['1', '3'])
+
+    // Act
+    wrapper
+      .findComponent(DatePicker)
+      .vm.$emit('update:modelValue', [new Date(2026, 11, 2), new Date(2026, 11, 5)])
+    await nextTick()
+
+    // Assert
+    expect(getShownRowIds(wrapper)).toEqual(['3'])
+
+    // Act
+    wrapper.findComponent(Select).vm.$emit('update:modelValue', true)
+    await nextTick()
+
+    // Assert
+    expect(getShownRowIds(wrapper)).toEqual([])
+    expect(getRowCount(wrapper)).toBe('0 of 3 rows')
+  })
+
+  it('should keep the search and filters when the table gets new rows', async () => {
+    // Arrange
+    const wrapper = mountQueue()
+    wrapper.findComponent(MultiSelect).vm.$emit('update:modelValue', ['Parsing'])
+    await nextTick()
+
+    // Act
+    await wrapper.setProps({
+      rows: [...queueRows, queueRow('4', 'Dune Resorts', 'Parsing', '2026-12-06T10:00:00', false)],
+    })
+
+    // Assert
+    expect(getShownRowIds(wrapper)).toEqual(['1', '3', '4'])
+    expect(getRowCount(wrapper)).toBe('3 of 4 rows')
+  })
+
+  it('should open a row kept only for its matching child rows', async () => {
+    // Arrange
+    const tree = [
+      queueRow('1', 'Acme Hotels', 'Parsing', '2026-12-01T15:30:00', false, [
+        queueRow('1a', 'Acme Downtown', 'Failed', '2026-12-01T15:30:00', true),
+        queueRow('1b', 'Acme Airport', 'Parsing', '2026-12-01T15:30:00', false),
+      ]),
+      queueRows[1],
+    ]
+    const wrapper = mountQueue({ rows: tree })
+    expect(getShownRowIds(wrapper)).toEqual(['1', '2'])
+
+    // Act
+    wrapper.findComponent(Select).vm.$emit('update:modelValue', true)
+    await nextTick()
+
+    // Assert
+    expect(getShownRowIds(wrapper)).toEqual(['1', '1a', '2'])
+    expect(getRowCount(wrapper)).toBe('2 of 2 rows')
   })
 })

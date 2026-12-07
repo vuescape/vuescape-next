@@ -16,11 +16,14 @@ export interface TableColumn {
    */
   sortMode?: 'single' | 'multiple' | undefined
   /**
-   * Defines if a column is filterable.
+   * Whether the column has a filter in the table's header, below the columns' headings.
    */
   isFilterable?: boolean | undefined
   /**
-   * Defines the filter mode for the column.
+   * How a filterable column filters: 'string', text its cells' shown values contain; 'category', a pick of the values
+   * its cells show; 'date', a range of days, read from its cells' comparable date or ISO 8601 comparable text;
+   * 'boolean', yes or no, read from its cells' comparable boolean.
+   * Undefined: 'string'.
    */
   filterMode?: 'string' | 'category' | 'date' | 'boolean' | undefined
   /**
