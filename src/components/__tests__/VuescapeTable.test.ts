@@ -7,7 +7,7 @@ import { COVERED_BODY_CELL_CLASS } from '../../utils/tableHeaderRows'
 import { APPEND_ONLY_MAX_CELLS, FALLBACK_SPACE_BELOW_TABLE } from '../../utils/tableLayout'
 import type { VuescapeTableProps } from '../../models/componentProps/VuescapeTableProps'
 import { FILTER_TEXT_DELAY_MS } from '../../utils/tableFilter'
-import { VuescapeTableScrollHeightKey } from '../injectionKeys'
+import { VuescapeTableScrollHeightKey, VuescapeTableToolbarTargetKey } from '../injectionKeys'
 import Button from 'primevue/button'
 import PrimeVue from 'primevue/config'
 import DataTable from 'primevue/datatable'
@@ -1092,6 +1092,55 @@ describe('VuescapeTable.vue search and filters', () => {
 
     expect(wrapper.find('input[aria-label="Search the table"]').exists()).toBe(false)
     expect(getRowCount(wrapper)).toBe('3 rows')
+  })
+
+  it('should put its search and row count in the element an ancestor gives it, and still search', async () => {
+    // Arrange
+    vi.useFakeTimers()
+    const target = document.createElement('div')
+    target.id = 'tab-row-toolbar'
+    document.body.appendChild(target)
+    const wrapper = mount(VuescapeTable, {
+      props: {
+        id: 'queue-table',
+        columns: queueColumns,
+        rows: queueRows,
+        isSearchable: true,
+        initialScrollPosition: 0,
+      },
+      attachTo: document.body,
+      global: {
+        plugins: [PrimeVue],
+        provide: { [VuescapeTableToolbarTargetKey as symbol]: ref('#tab-row-toolbar') },
+      },
+    })
+    await nextTick()
+    const searchBox = target.querySelector<HTMLInputElement>('input[aria-label="Search the table"]')
+
+    // Assert
+    expect(wrapper.find('.vuescape-table__toolbar').exists()).toBe(false)
+    expect(
+      target.querySelector('.vuescape-table__toolbar.vuescape-table__toolbar--elsewhere'),
+    ).not.toBeNull()
+    expect(target.querySelector('.vuescape-table__row-count')?.textContent).toBe('3 rows')
+
+    // Act
+    searchBox!.value = 'birch'
+    searchBox!.dispatchEvent(new Event('input'))
+    await nextTick()
+    vi.advanceTimersByTime(FILTER_TEXT_DELAY_MS)
+    await nextTick()
+
+    // Assert
+    expect(getShownRowIds(wrapper)).toEqual(['2'])
+    expect(target.querySelector('.vuescape-table__row-count')?.textContent).toBe('1 of 3 rows')
+
+    // Act
+    wrapper.unmount()
+
+    // Assert
+    expect(target.querySelector('.vuescape-table__toolbar')).toBeNull()
+    target.remove()
   })
 
   it("should put each filterable column's filter below its heading, by its filter mode", () => {

@@ -54,6 +54,7 @@ import {
   VuescapeTableDeepWatchKey,
   VuescapeTableScrollHeightKey,
   VuescapeTableStartsAtRightKey,
+  VuescapeTableToolbarTargetKey,
 } from './injectionKeys'
 
 import {
@@ -88,6 +89,11 @@ const injectedScrollHeight = inject(VuescapeTableScrollHeightKey, undefined)
 
 // Whether the table starts scrolled all the way to the right; an ancestor decides (see VuescapeTableStartsAtRightKey)
 const startsAtRight = inject(VuescapeTableStartsAtRightKey, false)
+
+// Where the search and row count go instead of above the table, e.g. TableTabs' row of tabs; an ancestor decides (see
+// VuescapeTableToolbarTargetKey)
+const toolbarTarget = inject(VuescapeTableToolbarTargetKey, undefined)
+const toolbarTargetSelector = computed(() => toolbarTarget?.value)
 
 /**
  * This component currently uses a typed event model (e.g. `@change`, `@update`).
@@ -695,27 +701,39 @@ watch(rowFilter, () => {
     -->
 
   <div class="vuescape-table">
-    <!-- Above the table's container, so the table measures its height from below it (updateTableHeight) -->
-    <div v-if="hasToolbar" class="vuescape-table__toolbar">
-      <IconField v-if="props.isSearchable">
-        <InputIcon class="fa-light fa-magnifying-glass" />
-        <InputText
-          v-model="searchText"
-          aria-label="Search the table"
-          placeholder="Search"
+    <!-- Above the table's container, so the table measures its height from below it (updateTableHeight), or in the
+         element an ancestor gives it. Deferred, so that element exists by the time it moves there, and before the
+         table first measures its height. -->
+    <Teleport
+      v-if="hasToolbar"
+      :to="toolbarTargetSelector"
+      :disabled="!toolbarTargetSelector"
+      defer
+    >
+      <div
+        class="vuescape-table__toolbar"
+        :class="{ 'vuescape-table__toolbar--elsewhere': !!toolbarTargetSelector }"
+      >
+        <IconField v-if="props.isSearchable">
+          <InputIcon class="fa-light fa-magnifying-glass" />
+          <InputText
+            v-model="searchText"
+            aria-label="Search the table"
+            placeholder="Search"
+            size="small"
+          />
+        </IconField>
+        <Button
+          v-if="isFiltered"
+          label="Clear filters"
+          severity="secondary"
           size="small"
+          text
+          @click="clearFilters"
         />
-      </IconField>
-      <Button
-        v-if="isFiltered"
-        label="Clear filters"
-        severity="secondary"
-        size="small"
-        text
-        @click="clearFilters"
-      />
-      <span class="vuescape-table__row-count" aria-live="polite">{{ rowCountText }}</span>
-    </div>
+        <span class="vuescape-table__row-count" aria-live="polite">{{ rowCountText }}</span>
+      </div>
+    </Teleport>
     <!-- The footnotes are below the table's container, so the table measures them as space below it (updateTableHeight) -->
     <div class="vuescape-table__container" ref="tableWrapperRef">
       <DataTable
@@ -880,6 +898,13 @@ watch(rowFilter, () => {
   margin-left: auto;
   color: var(--p-text-muted-color);
   font-size: 0.875rem;
+}
+/* Beside something else, e.g. TableTabs' tabs: all on the right, the row count first and the search last */
+.vuescape-table__toolbar--elsewhere {
+  margin-bottom: 0;
+}
+.vuescape-table__toolbar--elsewhere .vuescape-table__row-count {
+  order: -1;
 }
 .vuescape-table__footnotes {
   margin-top: 0.5rem;

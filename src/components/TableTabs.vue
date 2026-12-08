@@ -15,6 +15,10 @@
  *
  * A tab's badge, e.g. how many items it holds, is shown after its label.
  *
+ * The shown tab's table puts its search and row count in the row of tabs, to their right, rather than above itself.
+ * Only the shown tab's table exists (lazy), so they are always its. Without a row of tabs they stay above the table.
+ * An ancestor may add something at the end of the row, e.g. its page's Refresh button (TableTabsRowEndKey).
+ *
  * @prop {TableTabsProps} - the TableTabs props
  *
  */
@@ -31,8 +35,9 @@ import Tabs from 'primevue/tabs'
 import { defineAsyncComponent } from 'vue'
 
 import type { SelectChangeEvent } from 'primevue/select'
-import { ref, watch } from 'vue'
+import { computed, inject, provide, ref, useId, watch } from 'vue'
 import { useRouter } from 'vue-router'
+import { TableTabsRowEndKey, VuescapeTableToolbarTargetKey } from './injectionKeys'
 import { useRetainedField } from '../composables/useRetainedField'
 import type { TableTabsProps } from '../models/componentProps/TableTabsProps'
 import type { Action } from '../models/dynamic-ui/actions/Action'
@@ -48,6 +53,19 @@ const props = defineProps<TableTabsProps>()
 
 const actionStore = useActionStore()
 const router = useRouter()
+
+// What an ancestor puts at the end of the row of tabs, e.g. its page's Refresh button
+const rowEnd = inject(TableTabsRowEndKey, undefined)
+
+// One tab, with no select and nothing at the end of the row, needs no row of tabs
+const hasTabRow = computed(() => props.tabs.length > 1 || !!props.selectComponent || !!rowEnd)
+
+// Where the shown tab's table puts its search and row count (see VuescapeTable)
+const toolbarTargetId = `${useId()}-table-toolbar`
+provide(
+  VuescapeTableToolbarTargetKey,
+  computed(() => (hasTabRow.value ? `#${toolbarTargetId}` : undefined)),
+)
 
 // The tab named by activeTabId, else the first with a table, else the first
 function getDefaultTabId(tabs: TableTabsProps['tabs']) {
@@ -129,7 +147,8 @@ watch(activeTab, async (tabId) => {
 
 <template>
   <Tabs v-model:value="activeTab" :lazy="true">
-    <div class="flex items-center justify-between" v-if="props.tabs.length > 1 || props.selectComponent">
+    <!-- The search and row count wrap below the tabs when the row is too narrow for both -->
+    <div class="flex flex-wrap items-center gap-x-4" v-if="hasTabRow">
       <TabList>
         <Tab v-for="tab in props.tabs" :key="tab.id" :value="tab.id">
           <span class="inline-flex items-center gap-2">
@@ -142,6 +161,8 @@ watch(activeTab, async (tabId) => {
           </span>
         </Tab>
       </TabList>
+      <div :id="toolbarTargetId" class="flex-auto"></div>
+      <component :is="rowEnd" v-if="rowEnd" />
       <div class="mr-5" v-if="props.selectComponent">
         <VuescapeSelect
           :key="`${props.id}-${props.selectComponent.payload.id}`"

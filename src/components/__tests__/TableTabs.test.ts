@@ -8,14 +8,23 @@ import type { TableTabsProps } from '../../models/componentProps/TableTabsProps'
 import type { TableComponent } from '../../models/dynamic-ui/pane-components/TableComponent'
 import { LinkTarget } from '../../reporting-domain/Link/LinkTarget'
 import TableTabsComponent from '../TableTabs.vue'
+import { TableTabsRowEndKey } from '../injectionKeys'
 
 import PrimeVue from 'primevue/config'
 
-// __esModule lets defineAsyncComponent unwrap the default export of the mocked module.
-vi.mock('../VuescapeTable.vue', () => ({
-  __esModule: true,
-  default: { template: '<div class="vuescape-table-stub" />' }
-}))
+// __esModule lets defineAsyncComponent unwrap the default export of the mocked module. The stub shows where TableTabs
+// tells the table to put its search and row count.
+vi.mock('../VuescapeTable.vue', async () => {
+  const { inject } = await import('vue')
+  const { VuescapeTableToolbarTargetKey } = await import('../injectionKeys')
+  return {
+    __esModule: true,
+    default: {
+      setup: () => ({ toolbarTarget: inject(VuescapeTableToolbarTargetKey, undefined) }),
+      template: '<div class="vuescape-table-stub" :data-toolbar-target="toolbarTarget ?? \'\'" />'
+    }
+  }
+})
 
 const table = { typeName: 'component.table', payload: {} } as unknown as TableComponent
 
@@ -284,6 +293,56 @@ describe('TableTabsComponent', () => {
     // Verify the second tab is now active
     expect(tabButtons[0].attributes('aria-selected')).toBe('false')
     expect(tabButtons[1].attributes('aria-selected')).toBe('true')
+  })
+
+  describe("the table's search and row count", () => {
+    const tableTab = (id: string) => ({ id, label: `Tab ${id}`, table })
+
+    it('go in the row of tabs, after the tabs', async () => {
+      // Act
+      wrapper = createWrapper({ id: 'testTabSet', tabs: [tableTab('tab1'), tableTab('tab2')] })
+      await flushPromises()
+
+      // Assert
+      const toolbarTarget = wrapper.find('.vuescape-table-stub').attributes('data-toolbar-target')
+      expect(toolbarTarget).toMatch(/^#.+/)
+      const targetElement = wrapper.find(toolbarTarget)
+      expect(targetElement.exists()).toBe(true)
+      expect(targetElement.element.previousElementSibling?.classList.contains('p-tablist')).toBe(
+        true
+      )
+    })
+
+    it('stay above the table when there is no row of tabs', async () => {
+      // Act
+      wrapper = createWrapper({ id: 'testTabSet', tabs: [tableTab('tab1')] })
+      await flushPromises()
+
+      // Assert
+      expect(wrapper.find('.p-tablist').exists()).toBe(false)
+      expect(wrapper.find('.vuescape-table-stub').attributes('data-toolbar-target')).toBe('')
+    })
+
+    it('are followed by what an ancestor puts at the end of the row, even for one tab', async () => {
+      // Arrange
+      const RowEnd = { template: '<button class="row-end">Refresh</button>' }
+
+      // Act
+      wrapper = mount(TableTabsComponent, {
+        props: { id: 'testTabSet', tabs: [tableTab('tab1')] },
+        global: {
+          plugins: [primeVuePlugin, router, createTestingPinia({ createSpy: vi.fn })],
+          provide: { [TableTabsRowEndKey as symbol]: RowEnd }
+        }
+      })
+      await flushPromises()
+
+      // Assert
+      const toolbarTarget = wrapper.find('.vuescape-table-stub').attributes('data-toolbar-target')
+      expect(wrapper.find('.p-tablist').exists()).toBe(true)
+      const afterTarget = wrapper.find(toolbarTarget).element.nextElementSibling
+      expect(afterTarget?.classList.contains('row-end')).toBe(true)
+    })
   })
 
   describe('active tab', () => {
