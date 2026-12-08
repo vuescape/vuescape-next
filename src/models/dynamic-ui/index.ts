@@ -1,3 +1,4 @@
+export * from './ActionMenuItem'
 export * from './actions'
 export * from './Badge'
 export * from './BadgeSeverity'
