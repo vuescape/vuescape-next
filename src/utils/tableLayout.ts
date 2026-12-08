@@ -19,10 +19,12 @@ export const FALLBACK_SPACE_BELOW_TABLE = 84
 /**
  * The most cells (rows × columns) a table can have and still have its virtual scroller only append rows. Appending
  * never removes rows or positions them by the fixed `itemSize`, so rows can wrap to any height without the scroll
- * position drifting. Bigger tables recycle rows to keep the page small, which needs every row to be exactly
- * `itemSize` tall. Counted in cells, not rows, since cells are what the page has to render.
+ * position drifting. But a long scroll renders every row it passes at once, which on a big table freezes the page for
+ * seconds (1,000 rows of 8 columns did). Bigger tables recycle rows, which stays fast at any size but needs every row
+ * to be exactly `itemSize` tall, so their frozen cells don't wrap either. Counted in cells, not rows, since cells are
+ * what the page has to render.
  */
-export const APPEND_ONLY_MAX_CELLS = 10_000
+export const APPEND_ONLY_MAX_CELLS = 2_000
 
 /**
  * How much the layout adds below an element, down to the bottom of the app shell's content: the padding of whatever

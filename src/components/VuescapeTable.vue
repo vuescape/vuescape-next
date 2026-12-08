@@ -812,9 +812,10 @@ watch(rowFilter, () => {
                   :component="slotProps.data.cells[column.id].component"
                 />
                 <!-- Kept to one line, so long text can't make a row taller than the virtual scroller's fixed row
-                   height. Frozen columns (e.g. names) wrap instead of cutting off what identifies the row. -->
+                   height. Frozen columns (e.g. names) wrap instead of cutting off what identifies the row, unless the
+                   scroller recycles rows, which needs every row at that height (see APPEND_ONLY_MAX_CELLS). -->
                 <span
-                  v-else-if="!column.isFrozen"
+                  v-else-if="!column.isFrozen || !virtualScrollerOptions.appendOnly"
                   class="vuescape-table__cell-text"
                   @mouseenter="setTitleIfTruncated"
                 >

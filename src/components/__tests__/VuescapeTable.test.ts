@@ -363,10 +363,34 @@ describe('VuescapeTable.vue', () => {
   describe('virtual scroller', () => {
     const columnCount = 10
 
+    // jsdom lays nothing out, so the scroller would think it is hidden and render no rows (as for the tree tables)
+    const layout: Record<string, () => unknown> = {
+      offsetParent: () => document.body,
+      offsetHeight: () => 500,
+      offsetWidth: () => 500,
+    }
+    const originalLayout = Object.keys(layout).map(
+      (name) => [name, Object.getOwnPropertyDescriptor(HTMLElement.prototype, name)!] as const,
+    )
+    const originalGetBoundingClientRect = Element.prototype.getBoundingClientRect
+    beforeAll(() => {
+      Object.entries(layout).forEach(([name, get]) =>
+        Object.defineProperty(HTMLElement.prototype, name, { configurable: true, get }),
+      )
+      Element.prototype.getBoundingClientRect = () => new DOMRect(0, 0, 500, 500)
+    })
+    afterAll(() => {
+      originalLayout.forEach(([name, descriptor]) =>
+        Object.defineProperty(HTMLElement.prototype, name, descriptor),
+      )
+      Element.prototype.getBoundingClientRect = originalGetBoundingClientRect
+    })
+
     function mountWithRowCount(rowCount: number) {
       const wideColumns: Array<TableColumn> = Array.from({ length: columnCount }, (_, index) => ({
         id: `column${index}`,
         headerText: `Column ${index}`,
+        isFrozen: index === 0,
       }))
       const manyRows: Array<TableRow> = Array.from({ length: rowCount }, (_, rowIndex) => ({
         id: `${rowIndex}`,
@@ -385,20 +409,25 @@ describe('VuescapeTable.vue', () => {
       })
     }
 
-    it('should only append rows up to the cell threshold, so wrapped rows do not drift', () => {
+    it('should only append rows up to the cell threshold, so wrapped rows do not drift', async () => {
       // Act
       const wrapper = mountWithRowCount(APPEND_ONLY_MAX_CELLS / columnCount)
+      await nextTick()
 
       // Assert
       expect(wrapper.findComponent({ name: 'VirtualScroller' }).props('appendOnly')).toBe(true)
+      expect(wrapper.find('.vuescape-table__frozen-cell-text').text()).toBe('0')
     })
 
-    it('should recycle rows above the cell threshold, to keep the page small', () => {
+    it('should recycle rows above the cell threshold, with frozen cells on one line', async () => {
       // Act
       const wrapper = mountWithRowCount(APPEND_ONLY_MAX_CELLS / columnCount + 1)
+      await nextTick()
 
       // Assert
       expect(wrapper.findComponent({ name: 'VirtualScroller' }).props('appendOnly')).toBe(false)
+      expect(wrapper.find('.vuescape-table__frozen-cell-text').exists()).toBe(false)
+      expect(wrapper.find('.vuescape-table__cell-text').text()).toBe('0')
     })
   })
 
