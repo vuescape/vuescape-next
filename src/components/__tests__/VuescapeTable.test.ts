@@ -1155,7 +1155,7 @@ describe('VuescapeTable.vue search and filters', () => {
       'Modified',
       'On hold',
     ])
-    expect(wrapper.find('input[aria-label="Filter Name"]').exists()).toBe(true)
+    expect(wrapper.find('input[aria-label="Search Name"]').exists()).toBe(true)
     expect(wrapper.findComponent(MultiSelect).props('options')).toEqual(['Failed', 'Parsing'])
     expect(wrapper.findComponent(DatePicker).props('selectionMode')).toBe('range')
     expect(wrapper.findComponent(Select).props('options')).toHaveLength(2)
@@ -1167,7 +1167,7 @@ describe('VuescapeTable.vue search and filters', () => {
     const wrapper = mountQueue()
 
     // Act
-    await wrapper.find('input[aria-label="Filter Name"]').setValue('e')
+    await wrapper.find('input[aria-label="Search Name"]').setValue('e')
     vi.advanceTimersByTime(FILTER_TEXT_DELAY_MS)
     await nextTick()
 

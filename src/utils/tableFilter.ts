@@ -134,6 +134,48 @@ export function matchesColumnFilter(cell: TableCell | undefined, filter: ColumnF
 }
 
 /**
+ * The quick picks a date filter offers, each a range of days ending today: today alone, the last 7 days, and the last
+ * month (from the same day last month).
+ */
+export type DateFilterPreset = 'today' | 'week' | 'month'
+
+/**
+ * The days a date filter's quick pick keeps, as the filter's first and last day (see matchesColumnFilter, which keeps
+ * both whole days). A month back from a day the earlier month doesn't have (e.g. March 31) starts on that month's last
+ * day.
+ *
+ * @param preset - The quick pick.
+ * @param today - Today, in the browser's time zone.
+ */
+export function getDateFilterPresetRange(
+  preset: DateFilterPreset,
+  today: Date,
+): { from: Date; to: Date } {
+  const to = getStartOfDay(today)
+  const year = to.getFullYear()
+  const month = to.getMonth()
+  const day = to.getDate()
+
+  let from: Date
+  switch (preset) {
+    case 'today':
+      from = to
+      break
+    case 'week':
+      from = new Date(year, month, day - 6)
+      break
+    case 'month': {
+      const lastDayOfEarlierMonth = new Date(year, month, 0).getDate()
+      from = new Date(year, month - 1, Math.min(day, lastDayOfEarlierMonth))
+      break
+    }
+  }
+
+  const result = { from, to }
+  return result
+}
+
+/**
  * Whether a row matches a search and its columns' filters, or null when neither leaves any row out.
  *
  * @param columns - The table's columns. Only the filterable ones' filters apply.

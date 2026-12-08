@@ -7,6 +7,7 @@ import {
   filterTree,
   getCategoryOptions,
   getCellDate,
+  getDateFilterPresetRange,
   getFilterMode,
   getKeywords,
   getRowCountText,
@@ -113,6 +114,46 @@ describe('getCellDate', () => {
     expect(getCellDate({ comparableValue: { stringValue: '2026-13-45' } })).toBeNull()
     expect(getCellDate({ displayValue: '2026-12-01' })).toBeNull()
     expect(getCellDate(undefined)).toBeNull()
+  })
+})
+
+describe('getDateFilterPresetRange', () => {
+  // Mid-afternoon, so a range that kept the time of day would show
+  const today = new Date(2026, 11, 8, 15, 30)
+
+  it('should keep only today for Today', () => {
+    expect(getDateFilterPresetRange('today', today)).toEqual({
+      from: new Date(2026, 11, 8),
+      to: new Date(2026, 11, 8),
+    })
+  })
+
+  it('should keep the last 7 days, today included, for Week', () => {
+    expect(getDateFilterPresetRange('week', today)).toEqual({
+      from: new Date(2026, 11, 2),
+      to: new Date(2026, 11, 8),
+    })
+    expect(getDateFilterPresetRange('week', new Date(2026, 0, 3))).toEqual({
+      from: new Date(2025, 11, 28),
+      to: new Date(2026, 0, 3),
+    })
+  })
+
+  it('should keep from the same day last month for Month', () => {
+    expect(getDateFilterPresetRange('month', today)).toEqual({
+      from: new Date(2026, 10, 8),
+      to: new Date(2026, 11, 8),
+    })
+    expect(getDateFilterPresetRange('month', new Date(2026, 0, 15))).toEqual({
+      from: new Date(2025, 11, 15),
+      to: new Date(2026, 0, 15),
+    })
+  })
+
+  it("should start Month on the earlier month's last day when it is shorter", () => {
+    expect(getDateFilterPresetRange('month', new Date(2026, 2, 31)).from).toEqual(
+      new Date(2026, 1, 28),
+    )
   })
 })
 
