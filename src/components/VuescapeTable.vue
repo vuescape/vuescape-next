@@ -66,6 +66,7 @@ import {
   watch,
   computed,
   inject,
+  nextTick,
   unref,
 } from 'vue'
 
@@ -102,7 +103,11 @@ const toolbarTargetSelector = computed(() => toolbarTarget?.value)
  * wizard-specific variant (e.g., `WizardFileUpload.vue`) to keep the core
  * component agnostic of wizard behavior.
  */
-const emit = defineEmits<{ (e: 'update:scrollPosition', val: number): void }>()
+const emit = defineEmits<{
+  (e: 'update:scrollPosition', val: number): void
+  // Once, when the new table has its height and its first rows on screen, e.g. for TableTabs to show it then
+  (e: 'ready'): void
+}>()
 
 const dtRef = ref<any>(null)
 const tableWrapperRef = ref<HTMLElement | null>(null)
@@ -373,9 +378,11 @@ onMounted(() => {
   if (tableWrapperRef.value?.getClientRects().length) {
     updateTableHeight()
   }
-  // And again once the rest of the page has rendered
+  // And again once the rest of the page has rendered. The virtual scroller has sized itself and chosen its rows by
+  // then, so once Vue has drawn them and the height, the table looks as it will.
   setTimeout(() => {
     updateTableHeight()
+    void nextTick(() => emit('ready'))
   }, 0)
 
   // Only recalculate on window resize (not on every parent change)

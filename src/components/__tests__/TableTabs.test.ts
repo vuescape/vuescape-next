@@ -9,6 +9,7 @@ import type { TableComponent } from '../../models/dynamic-ui/pane-components/Tab
 import { LinkTarget } from '../../reporting-domain/Link/LinkTarget'
 import TableTabsComponent from '../TableTabs.vue'
 import { TableTabsRowEndKey } from '../injectionKeys'
+import { CROSS_FADE_CLASS } from '../../utils/crossFade'
 
 import PrimeVue from 'primevue/config'
 
@@ -20,6 +21,8 @@ vi.mock('../VuescapeTable.vue', async () => {
   return {
     __esModule: true,
     default: {
+      name: 'VuescapeTableStub',
+      emits: ['ready'],
       setup: () => ({ toolbarTarget: inject(VuescapeTableToolbarTargetKey, undefined) }),
       template: '<div class="vuescape-table-stub" :data-toolbar-target="toolbarTarget ?? \'\'" />'
     }
@@ -539,6 +542,104 @@ describe('TableTabsComponent', () => {
       expect(pushSpy).toHaveBeenCalledWith('/report/tab2')
       expect(wrapper.text()).not.toContain('No Results Found')
       pushSpy.mockRestore()
+    })
+  })
+  describe('switching to a tab with a table', () => {
+    const tableTabs: TableTabsProps = {
+      id: 'testTabSet',
+      tabs: [
+        { id: 'tab1', label: 'Tab One', table },
+        { id: 'tab2', label: 'Tab Two', table }
+      ]
+    }
+
+    // A stand-in for the browser's view transitions: runs the update at once, and records when it's done
+    function stubViewTransitions() {
+      const updates: Array<{ isDone: boolean }> = []
+      const startViewTransition = vi.fn((update: () => Promise<void>) => {
+        const record = { isDone: false }
+        updates.push(record)
+        const finished = update().then(() => {
+          record.isDone = true
+        })
+        return { finished } as unknown as ViewTransition
+      })
+      Object.defineProperty(document, 'startViewTransition', {
+        configurable: true,
+        value: startViewTransition
+      })
+      return { startViewTransition, updates }
+    }
+
+    function stubReducedMotion(prefersReducedMotion: boolean) {
+      vi.stubGlobal('matchMedia', () => ({ matches: prefersReducedMotion }))
+    }
+
+    function isSelected(tabIndex: number) {
+      return wrapper.findAll('button.p-tab')[tabIndex].attributes('aria-selected') === 'true'
+    }
+
+    afterEach(() => {
+      delete (document as Partial<Document>).startViewTransition
+      vi.unstubAllGlobals()
+      document.documentElement.classList.remove(CROSS_FADE_CLASS)
+    })
+
+    it('cross-fades to it as soon as its table is ready', async () => {
+      // Arrange
+      const { startViewTransition, updates } = stubViewTransitions()
+      stubReducedMotion(false)
+      wrapper = createWrapper(tableTabs)
+      await flushPromises()
+
+      // Act
+      await wrapper.findAll('button.p-tab')[1].trigger('click')
+      await flushPromises()
+      const isDoneBeforeReady = updates[0].isDone
+      wrapper.findComponent({ name: 'VuescapeTableStub' }).vm.$emit('ready')
+      await flushPromises()
+
+      // Assert
+      expect(startViewTransition).toHaveBeenCalledTimes(1)
+      expect(isSelected(1)).toBe(true)
+      expect(isDoneBeforeReady).toBe(false)
+      expect(updates[0].isDone).toBe(true)
+    })
+
+    it('switches at once when the user prefers reduced motion', async () => {
+      // Arrange
+      const { startViewTransition } = stubViewTransitions()
+      stubReducedMotion(true)
+      wrapper = createWrapper(tableTabs)
+      await flushPromises()
+
+      // Act
+      await wrapper.findAll('button.p-tab')[1].trigger('click')
+
+      // Assert
+      expect(startViewTransition).not.toHaveBeenCalled()
+      expect(isSelected(1)).toBe(true)
+    })
+
+    it('switches at once to a tab that loads its content, e.g. a deferred tab', async () => {
+      // Arrange
+      const { startViewTransition } = stubViewTransitions()
+      stubReducedMotion(false)
+      wrapper = createWrapper({
+        id: 'testTabSet',
+        tabs: [
+          { id: 'tab1', label: 'Tab One', table },
+          { id: 'tab2', label: 'Tab Two' }
+        ]
+      })
+      await flushPromises()
+
+      // Act
+      await wrapper.findAll('button.p-tab')[1].trigger('click')
+
+      // Assert
+      expect(startViewTransition).not.toHaveBeenCalled()
+      expect(isSelected(1)).toBe(true)
     })
   })
 })

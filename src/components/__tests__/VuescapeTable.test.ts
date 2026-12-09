@@ -419,6 +419,22 @@ describe('VuescapeTable.vue', () => {
       expect(wrapper.find('.vuescape-table__frozen-cell-text').text()).toBe('0')
     })
 
+    it('should say it is ready once it has its height and its first rows', async () => {
+      // Arrange
+      const wrapper = mountWithRowCount(5)
+      await nextTick()
+      const readyOnMount = wrapper.emitted('ready')
+
+      // Act
+      await new Promise((resolve) => setTimeout(resolve, 0))
+      await nextTick()
+
+      // Assert
+      expect(readyOnMount).toBeUndefined()
+      expect(wrapper.emitted('ready')).toHaveLength(1)
+      expect(wrapper.find('.vuescape-table__frozen-cell-text').text()).toBe('0')
+    })
+
     it('should recycle rows above the cell threshold, with frozen cells on one line', async () => {
       // Act
       const wrapper = mountWithRowCount(APPEND_ONLY_MAX_CELLS / columnCount + 1)

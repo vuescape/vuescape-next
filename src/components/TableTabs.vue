@@ -19,6 +19,9 @@
  * Only the shown tab's table exists (lazy), so they are always its. Without a row of tabs they stay above the table.
  * An ancestor may add something at the end of the row, e.g. its page's Refresh button (TableTabsRowEndKey).
  *
+ * Choosing a tab with a table cross-fades to it once its new table is laid out (crossFade), rather than showing the
+ * table build: its rows, column widths and height take a few frames to settle.
+ *
  * @prop {TableTabsProps} - the TableTabs props
  *
  */
@@ -45,9 +48,13 @@ import type { BadgeSeverity } from '../models/dynamic-ui/BadgeSeverity'
 import { handleNavigationActionAsync } from '../models/dynamic-ui/actions/ActionHandlers'
 import { ReportPaneKind } from '../models/feature/ReportPaneKind'
 import { useActionStore } from '../stores/useActionStore'
+import { canCrossFade, crossFade } from '../utils/crossFade'
 
 const VuescapeSelect = defineAsyncComponent(() => import('./VuescapeSelect.vue'))
 const VuescapeTable = defineAsyncComponent(() => import('./VuescapeTable.vue'))
+
+// The longest a tab switch waits for the new table before showing it as it is: the page doesn't respond meanwhile
+const TAB_CROSS_FADE_MAX_WAIT_MS = 300
 
 const props = defineProps<TableTabsProps>()
 
@@ -118,6 +125,49 @@ function tableKey(tabId: string) {
   return result
 }
 
+// The tab being cross-faded to, and what ends the wait for its table
+let pendingTableReady: { tabId: string; resolve: () => void } | undefined
+
+function onTableReady(tabId: string) {
+  if (pendingTableReady?.tabId === tabId) {
+    pendingTableReady.resolve()
+    pendingTableReady = undefined
+  }
+}
+
+/**
+ * Cross-fades to the tab the user chose, when it has a table, ahead of the tab's own click handler: that would switch
+ * at once, before the browser has kept the page as it was. Enter and Space on a tab only stop the tab's own handling,
+ * since they click it as well.
+ */
+function onTabRowInput(event: MouseEvent | KeyboardEvent) {
+  const tabId = (event.target as Element | null)?.closest<HTMLElement>('[data-table-tab-id]')?.dataset
+    .tableTabId
+  const isTabWithTable =
+    tabId !== undefined &&
+    tabId !== activeTab.value &&
+    !!props.tabs.find((tab) => tab.id === tabId)?.table
+  if (!isTabWithTable || !canCrossFade()) {
+    return
+  }
+  if (event instanceof KeyboardEvent) {
+    if (['Enter', 'NumpadEnter', 'Space'].includes(event.code)) {
+      event.stopPropagation()
+    }
+    return
+  }
+
+  event.stopPropagation()
+  crossFade(
+    () =>
+      new Promise<void>((resolve) => {
+        pendingTableReady = { tabId, resolve }
+        activeTab.value = tabId
+      }),
+    TAB_CROSS_FADE_MAX_WAIT_MS,
+  )
+}
+
 async function performActionAsync(action: Action) {
   if (action.typeName === 'action.navigate') {
     // This component does not load reports into panes; navigation targets render via the router.
@@ -148,9 +198,14 @@ watch(activeTab, async (tabId) => {
 <template>
   <Tabs v-model:value="activeTab" :lazy="true">
     <!-- The search and row count wrap below the tabs when the row is too narrow for both -->
-    <div class="flex flex-wrap items-center gap-x-4" v-if="hasTabRow">
+    <div
+      class="flex flex-wrap items-center gap-x-4"
+      v-if="hasTabRow"
+      @click.capture="onTabRowInput"
+      @keydown.capture="onTabRowInput"
+    >
       <TabList>
-        <Tab v-for="tab in props.tabs" :key="tab.id" :value="tab.id">
+        <Tab v-for="tab in props.tabs" :key="tab.id" :value="tab.id" :data-table-tab-id="tab.id">
           <span class="inline-flex items-center gap-2">
             {{ tab.label }}
             <Badge
@@ -179,6 +234,7 @@ watch(activeTab, async (tabId) => {
           :id="tableKey(tab.id)"
           :initialScrollPosition="getInitialScrollPosition(tab.id)"
           @update:scrollPosition="updateInitialScrollPosition(tab.id, $event)"
+          @ready="onTableReady(tab.id)"
         ></VuescapeTable>
         <div v-else-if="!tab.onSelectAction">No Results Found</div>
       </TabPanel>
@@ -186,4 +242,11 @@ watch(activeTab, async (tabId) => {
   </Tabs>
 </template>
 
-<style scoped></style>
+<style>
+/* A tab switch's cross-fade (crossFade), quicker than the browser's default, as it only shows the new table */
+html.vuescape-cross-fade::view-transition-group(*),
+html.vuescape-cross-fade::view-transition-old(*),
+html.vuescape-cross-fade::view-transition-new(*) {
+  animation-duration: 150ms;
+}
+</style>
