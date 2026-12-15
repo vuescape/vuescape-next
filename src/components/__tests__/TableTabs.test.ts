@@ -1,16 +1,21 @@
 import { flushPromises, mount } from '@vue/test-utils'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { nextTick } from 'vue'
-import { createRouter, createWebHistory } from 'vue-router'
+import { createMemoryHistory, createRouter, createWebHistory } from 'vue-router'
 import { createTestingPinia } from '@pinia/testing'
 import { setActivePinia } from 'pinia'
 import type { TableTabsProps } from '../../models/componentProps/TableTabsProps'
+import type { LoadAction } from '../../models/dynamic-ui/actions/LoadAction'
+import type { TableTab } from '../../models/dynamic-ui/TableTab'
 import type { TableComponent } from '../../models/dynamic-ui/pane-components/TableComponent'
 import { LinkTarget } from '../../reporting-domain/Link/LinkTarget'
 import TableTabsComponent from '../TableTabs.vue'
-import { TableTabsRowEndKey } from '../injectionKeys'
+import { LoadActionHandlerKey, TableTabsRowEndKey } from '../injectionKeys'
 import { CROSS_FADE_CLASS } from '../../utils/crossFade'
+import type { TableViewState } from '../../utils/tableViewState'
+import { INITIAL_TABLE_VIEW_STATE } from '../../utils/tableViewState'
 
+import Button from 'primevue/button'
 import PrimeVue from 'primevue/config'
 
 // __esModule lets defineAsyncComponent unwrap the default export of the mocked module. The stub shows where TableTabs
@@ -22,7 +27,8 @@ vi.mock('../VuescapeTable.vue', async () => {
     __esModule: true,
     default: {
       name: 'VuescapeTableStub',
-      emits: ['ready'],
+      props: ['initialViewState', 'initialScrollPosition'],
+      emits: ['ready', 'update:viewState'],
       setup: () => ({ toolbarTarget: inject(VuescapeTableToolbarTargetKey, undefined) }),
       template: '<div class="vuescape-table-stub" :data-toolbar-target="toolbarTarget ?? \'\'" />'
     }
@@ -543,6 +549,294 @@ describe('TableTabsComponent', () => {
       expect(wrapper.text()).not.toContain('No Results Found')
       pushSpy.mockRestore()
     })
+
+    describe('that load in place', () => {
+      const loadTab = (id: string): TableTab => ({
+        id,
+        label: `To load ${id}`,
+        onSelectAction: { typeName: 'action.load', payload: { url: `https://api/tab?tab=${id}` } },
+      })
+      const loadedTable = (id: string) =>
+        ({ typeName: 'component.table', payload: { id: `table-${id}` } }) as unknown as TableComponent
+
+      // Resolves each load when the test says, with the tab and its table unless told otherwise
+      function createLoader() {
+        const pending: Array<{ action: LoadAction; resolve: (tab: TableTab | null) => void }> = []
+        const handler = vi.fn(
+          (action: LoadAction) =>
+            new Promise<unknown>((resolve) => pending.push({ action, resolve })),
+        )
+        async function resolveNext(tab?: TableTab | null) {
+          const { action, resolve } = pending.shift()!
+          const id = new URL(action.payload.url).searchParams.get('tab')!
+          resolve(
+            tab === undefined ? { id, label: `Loaded ${id}`, table: loadedTable(id) } : tab,
+          )
+          await flushPromises()
+        }
+        return { handler, resolveNext }
+      }
+
+      function mountWithLoader(props: TableTabsProps, handler: ReturnType<typeof createLoader>['handler']) {
+        const pinia = createTestingPinia({ createSpy: vi.fn })
+        setActivePinia(pinia)
+        return mount(TableTabsComponent, {
+          props,
+          global: {
+            plugins: [primeVuePlugin, router, pinia],
+            provide: { [LoadActionHandlerKey as symbol]: handler },
+          },
+        })
+      }
+
+      function findTables() {
+        return wrapper.findAllComponents({ name: 'VuescapeTableStub' })
+      }
+
+      async function selectTab(index: number) {
+        await wrapper.findAll('button.p-tab')[index].trigger('click')
+        await flushPromises()
+      }
+
+      it("should load a tab's table every time it is selected, with a spinner meanwhile", async () => {
+        // Arrange
+        const { handler, resolveNext } = createLoader()
+        wrapper = mountWithLoader(
+          { id: 'testTabSet', tabs: [{ id: 'tab1', label: 'Loaded', table }, loadTab('tab2')] },
+          handler,
+        )
+        await flushPromises()
+
+        // Act
+        await selectTab(1)
+
+        // Assert
+        expect(handler).toHaveBeenCalledWith(loadTab('tab2').onSelectAction)
+        expect(wrapper.find('img[alt="Loading"]').exists()).toBe(true)
+        expect(findTables()).toHaveLength(0)
+
+        // Act
+        await resolveNext()
+
+        // Assert
+        expect(findTables()[0].attributes('id')).toBe('testTabSet::tab2::')
+        expect(wrapper.find('img[alt="Loading"]').exists()).toBe(false)
+        expect(wrapper.findAll('button.p-tab')[1].text()).toBe('Loaded tab2')
+
+        // Act
+        await selectTab(0)
+        await selectTab(1)
+
+        // Assert
+        expect(handler).toHaveBeenCalledTimes(2)
+        expect(wrapper.find('img[alt="Loading"]').exists()).toBe(true)
+        expect(findTables()).toHaveLength(0)
+        // The label it last loaded with, not the one the tabs came with
+        expect(wrapper.findAll('button.p-tab')[1].text()).toBe('Loaded tab2')
+
+        // Act
+        await resolveNext()
+
+        // Assert
+        expect(findTables()).toHaveLength(1)
+      })
+
+      it('should show the table a tab came with at first, and load it when the user comes back', async () => {
+        // Arrange
+        const { handler, resolveNext } = createLoader()
+        wrapper = mountWithLoader(
+          { id: 'testTabSet', tabs: [{ ...loadTab('tab1'), table }, loadTab('tab2')] },
+          handler,
+        )
+        await flushPromises()
+        expect(findTables()).toHaveLength(1)
+        expect(handler).not.toHaveBeenCalled()
+
+        // Act
+        await selectTab(1)
+        await resolveNext()
+        await selectTab(0)
+
+        // Assert
+        expect(handler).toHaveBeenLastCalledWith(loadTab('tab1').onSelectAction)
+        expect(findTables()).toHaveLength(0)
+      })
+
+      it('should drop the load of a tab the user left, even when they come back to it', async () => {
+        // Arrange
+        const { handler, resolveNext } = createLoader()
+        wrapper = mountWithLoader(
+          { id: 'testTabSet', tabs: [{ ...loadTab('tab1'), table }, loadTab('tab2')] },
+          handler,
+        )
+        await flushPromises()
+        await selectTab(1)
+        await selectTab(0)
+        await selectTab(1)
+
+        // Act
+        await resolveNext({ id: 'tab2', label: 'Overtaken', table: loadedTable('tab2') })
+        await resolveNext()
+
+        // Assert
+        expect(wrapper.text()).not.toContain('Overtaken')
+        expect(findTables()).toHaveLength(0)
+
+        // Act
+        await resolveNext()
+
+        // Assert
+        expect(findTables()[0].attributes('id')).toBe('testTabSet::tab2::')
+      })
+
+      it('should load the tab shown first when it is deferred, e.g. the tab a link names', async () => {
+        // Arrange
+        const { handler, resolveNext } = createLoader()
+
+        // Act
+        wrapper = mountWithLoader(
+          { id: 'testTabSet', tabs: [loadTab('tab1'), loadTab('tab2')], activeTabId: 'tab2' },
+          handler,
+        )
+        await flushPromises()
+        await resolveNext()
+
+        // Assert
+        expect(handler).toHaveBeenCalledTimes(1)
+        expect(handler).toHaveBeenCalledWith(loadTab('tab2').onSelectAction)
+        expect(findTables()).toHaveLength(1)
+      })
+
+      it('should offer to try again when the tab could not be loaded', async () => {
+        // Arrange
+        const { handler, resolveNext } = createLoader()
+        wrapper = mountWithLoader({ id: 'testTabSet', tabs: [loadTab('tab1')] }, handler)
+        await flushPromises()
+
+        // Act
+        await resolveNext(null)
+
+        // Assert
+        expect(wrapper.text()).toContain('This tab could not be loaded.')
+
+        // Act
+        await wrapper.findComponent(Button).trigger('click')
+        await resolveNext()
+
+        // Assert
+        expect(handler).toHaveBeenCalledTimes(2)
+        expect(wrapper.text()).not.toContain('This tab could not be loaded.')
+        expect(findTables()).toHaveLength(1)
+      })
+
+      it('should load the tabs again when new tabs arrive, e.g. a refresh, and start them at the top', async () => {
+        // Arrange
+        const { handler, resolveNext } = createLoader()
+        const tabs = [loadTab('tab1'), loadTab('tab2')]
+        wrapper = mountWithLoader({ id: 'testTabSet', tabs }, handler)
+        await flushPromises()
+        await resolveNext()
+        findTables()[0].vm.$emit('update:scrollPosition', 480)
+        await selectTab(1)
+        await resolveNext()
+
+        // Act
+        await wrapper.setProps({ tabs: [loadTab('tab1'), loadTab('tab2')] })
+        await flushPromises()
+
+        // Assert
+        expect(handler).toHaveBeenCalledTimes(3)
+        expect(findTables()).toHaveLength(0)
+
+        // Act
+        await resolveNext()
+        await selectTab(0)
+
+        // Assert
+        expect(handler).toHaveBeenCalledTimes(4)
+        await resolveNext()
+        expect(findTables()[0].props('initialScrollPosition')).toBe(0)
+      })
+
+      it('should start a tab that loads again at the top, with its search, filters and sort', async () => {
+        // Arrange
+        const { handler, resolveNext } = createLoader()
+        wrapper = mountWithLoader(
+          {
+            id: 'testTabSet',
+            tabs: [loadTab('tab1'), { id: 'tab2', label: 'Loaded', table }],
+            activeTabId: 'tab1',
+          },
+          handler,
+        )
+        await flushPromises()
+        await resolveNext()
+        const viewState: TableViewState = { ...INITIAL_TABLE_VIEW_STATE, search: 'steel' }
+        findTables()[0].vm.$emit('update:scrollPosition', 480)
+        findTables()[0].vm.$emit('update:viewState', viewState)
+
+        // Act
+        await selectTab(1)
+        await selectTab(0)
+        await resolveNext()
+
+        // Assert
+        expect(findTables()[0].props('initialScrollPosition')).toBe(0)
+        expect(findTables()[0].props('initialViewState')).toEqual(viewState)
+      })
+
+      it('should drop a load that new tabs overtook', async () => {
+        // Arrange
+        const { handler, resolveNext } = createLoader()
+        wrapper = mountWithLoader(
+          { id: 'testTabSet', tabs: [loadTab('tab1'), loadTab('tab2')] },
+          handler,
+        )
+        await flushPromises()
+
+        // Act
+        await wrapper.setProps({ tabs: [{ id: 'tab1', label: 'Refreshed', table }, loadTab('tab2')] })
+        await resolveNext()
+
+        // Assert
+        expect(wrapper.findAll('button.p-tab')[0].text()).toBe('Refreshed')
+      })
+
+      it('should keep the shown table in place when new tabs come with it, e.g. a refresh', async () => {
+        // Arrange
+        const { handler } = createLoader()
+        const tabs = () => [{ ...loadTab('tab1'), table: loadedTable('tab1') }, loadTab('tab2')]
+        wrapper = mountWithLoader({ id: 'testTabSet', tabs: tabs() }, handler)
+        await flushPromises()
+        const element = findTables()[0].element
+
+        // Act
+        await wrapper.setProps({ tabs: tabs() })
+        await flushPromises()
+
+        // Assert
+        expect(findTables()[0].element).toBe(element)
+        expect(handler).not.toHaveBeenCalled()
+      })
+
+      it('should load once the tab shown when new tabs no longer have the selected one', async () => {
+        // Arrange
+        const { handler, resolveNext } = createLoader()
+        wrapper = mountWithLoader(
+          { id: 'testTabSet', tabs: [{ ...loadTab('tab1'), table }, loadTab('tab2')] },
+          handler,
+        )
+        await flushPromises()
+
+        // Act
+        await wrapper.setProps({ tabs: [loadTab('tab2')] })
+        await resolveNext()
+
+        // Assert
+        expect(handler).toHaveBeenCalledTimes(1)
+        expect(findTables()).toHaveLength(1)
+      })
+    })
   })
   describe('switching to a tab with a table', () => {
     const tableTabs: TableTabsProps = {
@@ -640,6 +934,114 @@ describe('TableTabsComponent', () => {
       // Assert
       expect(startViewTransition).not.toHaveBeenCalled()
       expect(isSelected(1)).toBe(true)
+    })
+  })
+
+  describe("each tab's table state", () => {
+    const filterTable = {
+      typeName: 'component.table',
+      payload: {
+        id: 'queue',
+        columns: [{ id: 'status', isFilterable: true, filterMode: 'category' }],
+      },
+    } as unknown as TableComponent
+    const tabs = [
+      { id: 'tab1', label: 'Tab one', table: filterTable },
+      { id: 'tab2', label: 'Tab two', table: filterTable },
+    ]
+    const viewState: TableViewState = {
+      search: '',
+      columnIdToFilterMap: { status: { mode: 'category', values: ['Failed'] } },
+      sort: { columnId: 'status', order: -1 },
+    }
+
+    function findTable() {
+      return wrapper.findComponent({ name: 'VuescapeTableStub' })
+    }
+
+    async function selectTab(index: number) {
+      await wrapper.findAll('button.p-tab')[index].trigger('click')
+      await flushPromises()
+    }
+
+    function mountWithRouter(tabRouter: ReturnType<typeof createRouter>) {
+      return mount(TableTabsComponent, {
+        props: { id: 'testTabSet', tabs },
+        global: { plugins: [primeVuePlugin, tabRouter, createTestingPinia({ createSpy: vi.fn })] },
+      })
+    }
+
+    function createQueueRouter() {
+      return createRouter({
+        history: createMemoryHistory(),
+        routes: [
+          {
+            path: '/queue',
+            component: { template: '<div />' },
+            meta: { retain: { scope: () => 'queue', tableState: true } },
+          },
+        ],
+      })
+    }
+
+    it('should leave the first tab shown to start from the query, and start a new tab afresh', async () => {
+      // Act
+      wrapper = createWrapper({ id: 'testTabSet', tabs })
+      await flushPromises()
+
+      // Assert
+      expect(findTable().props('initialViewState')).toBeUndefined()
+
+      // Act
+      await selectTab(1)
+
+      // Assert
+      expect(findTable().props('initialViewState')).toBe(INITIAL_TABLE_VIEW_STATE)
+    })
+
+    it("should give a tab's table back its state when the tab shows again", async () => {
+      // Arrange
+      wrapper = createWrapper({ id: 'testTabSet', tabs })
+      await flushPromises()
+      findTable().vm.$emit('update:viewState', viewState)
+
+      // Act
+      await selectTab(1)
+      await selectTab(0)
+
+      // Assert
+      expect(findTable().props('initialViewState')).toEqual(viewState)
+    })
+
+    it("should take the tab left's table state out of the query, as the tab shown puts in its own", async () => {
+      // Arrange
+      const queueRouter = createQueueRouter()
+      await queueRouter.push('/queue?tab=tab1&status=Failed&sort=-status&other=kept')
+      wrapper = mountWithRouter(queueRouter)
+      await flushPromises()
+
+      // Act
+      await selectTab(1)
+
+      // Assert
+      expect(queueRouter.currentRoute.value.query).toEqual({ tab: 'tab2', other: 'kept' })
+    })
+
+    it('should show the default tab when the query names a tab the tabs no longer have', async () => {
+      // Arrange
+      const queueRouter = createQueueRouter()
+      await queueRouter.push('/queue?tab=removed')
+
+      // Act
+      wrapper = mountWithRouter(queueRouter)
+      await flushPromises()
+
+      // Assert
+      const selected = wrapper
+        .findAll('button.p-tab')
+        .map((button: any) => button.attributes('aria-selected'))
+      expect(selected).toEqual(['true', 'false'])
+      expect(queueRouter.currentRoute.value.query).toEqual({ tab: 'tab1' })
     })
   })
 })

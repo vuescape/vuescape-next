@@ -4,6 +4,10 @@
  *
  * This is a Vue Single File Component (SFC) that renders a VuescapeTable.
  *
+ * The user's search, column filters and sort (TableViewState) start from initialViewState when given (e.g. TableTabs
+ * showing a tab again), else from the page's query when the route asks (RetainConfig.tableState), else afresh. The
+ * table reports them as they change (update:viewState), and puts them in the page's query when the route asks.
+ *
  * @prop {VuescapeTableProps} - the VuescapeTableProps
  *
  */
@@ -21,6 +25,7 @@ import InputIcon from 'primevue/inputicon'
 import InputText from 'primevue/inputtext'
 import Row from 'primevue/row'
 import type { DataTableSortEvent, DataTableStateEvent } from 'primevue/datatable'
+import { routeLocationKey, routerKey } from 'vue-router'
 import type { VuescapeTableProps } from '../models/componentProps/VuescapeTableProps'
 import type { TableRow } from '../models/dynamic-ui/TableRow'
 
@@ -30,11 +35,16 @@ import {
   createRowFilter,
   FILTER_TEXT_DELAY_MS,
   filterTree,
+  getCategoryFilterOptions,
   getCategoryOptions,
   getFilterMode,
   getRowCountText,
 } from '../utils/tableFilter'
 import type { ColumnFilter, FilteredRows } from '../utils/tableFilter'
+import { isTableStateInQuery } from '../stores/useRetainQueryStore'
+import { replaceRouteQuery } from '../utils/routeQuery'
+import { fromTableViewQuery, toTableViewQuery } from '../utils/tableViewState'
+import type { TableSort, TableViewState } from '../utils/tableViewState'
 import { APPEND_ONLY_MAX_CELLS, getSpaceBelow, SPLIT_PANE_CLASS } from '../utils/tableLayout'
 import type { ColumnPassThroughMethodOptions, ColumnPassThroughOptions } from 'primevue/column'
 import { getBodyCellAttributes, getHeaderRows, getSpannedCells } from '../utils/tableHeaderRows'
@@ -71,7 +81,13 @@ import {
 } from 'vue'
 
 // Define props
-const props = defineProps<VuescapeTableProps & { initialScrollPosition: number | undefined }>()
+const props = defineProps<
+  VuescapeTableProps & {
+    initialScrollPosition: number | undefined
+    // What the user had when the table was last shown (e.g. by TableTabs). Read once, as the table sets up.
+    initialViewState?: TableViewState
+  }
+>()
 
 const isStriped = computed(() => props.appearance?.isStriped ?? true)
 const borders = computed(() => props.appearance?.borders ?? 'grid')
@@ -96,6 +112,12 @@ const startsAtRight = inject(VuescapeTableStartsAtRightKey, false)
 const toolbarTarget = inject(VuescapeTableToolbarTargetKey, undefined)
 const toolbarTargetSelector = computed(() => toolbarTarget?.value)
 
+// The page's route, when there is a router (a table can render without one, e.g. in a test)
+const route = inject(routeLocationKey, null)
+const router = inject(routerKey, null)
+// Whether the table puts its search, filters and sort in the page's query (see RetainConfig.tableState)
+const isViewStateInRouteQuery = !!route && !!router && isTableStateInQuery(route)
+
 /**
  * This component currently uses a typed event model (e.g. `@change`, `@update`).
  * If this component is later used inside a dynamic wizard or needs to emit
@@ -107,6 +129,8 @@ const emit = defineEmits<{
   (e: 'update:scrollPosition', val: number): void
   // Once, when the new table has its height and its first rows on screen, e.g. for TableTabs to show it then
   (e: 'ready'): void
+  // The user's search (as applied), filters and sort, when the table sets up and as they change
+  (e: 'update:viewState', viewState: TableViewState): void
 }>()
 
 const dtRef = ref<any>(null)
@@ -130,6 +154,12 @@ const localState = reactive({
   rows: [...props.rows],
   columns: [...props.columns],
 })
+
+const initialViewState: TableViewState | undefined =
+  props.initialViewState ??
+  (isViewStateInRouteQuery && route
+    ? fromTableViewQuery(route.query, { columns: props.columns, isSearchable: props.isSearchable })
+    : undefined)
 
 // The header's rows, top to bottom: the table's own, or one of the columns' (deprecated) header text
 const headerRows = computed(() => getHeaderRows(props.headerRows, localState.columns))
@@ -182,9 +212,9 @@ function getSortProps(column: TableColumn, rowIndex: number, colspan: number) {
 // a toggle and indent in the first column, so they share the table's columns.
 const isTreeTable = computed(() => isTree(localState.rows))
 const expandedRowIds = ref(getInitiallyExpandedRowIds(localState.rows))
-// DataTable's own sort would separate child rows from their parents, so a tree table sorts itself (see tableRows)
-// with the column and order DataTable reports
-const treeSort = ref<{ field: string; order: number } | null>(null)
+// The column the user sorted by, which DataTable shows. DataTable sorts a flat table itself; its own sort would
+// separate child rows from their parents, so a tree table sorts itself (see tableRows).
+const sort = ref<TableSort | null>(initialViewState?.sort ?? null)
 
 // Watch for changes in props and update local refs reactively
 watch(
@@ -205,8 +235,8 @@ watch(
 )
 
 // The search as typed, and as applied once the user stops typing
-const searchText = ref('')
-const search = ref('')
+const searchText = ref(initialViewState?.search ?? '')
+const search = ref(searchText.value)
 watchDebounced(
   searchText,
   (text) => {
@@ -216,7 +246,9 @@ watchDebounced(
 )
 
 // What the user has chosen in the columns' filters, by column id. Kept when the table gets new rows (e.g. a refresh).
-const columnIdToFilterMap = ref<Record<string, ColumnFilter>>({})
+const columnIdToFilterMap = ref<Record<string, ColumnFilter>>({
+  ...initialViewState?.columnIdToFilterMap,
+})
 
 const filterableColumns = computed(() => localState.columns.filter((column) => column.isFilterable))
 const hasToolbar = computed(() => !!props.isSearchable || filterableColumns.value.length > 0)
@@ -239,13 +271,20 @@ const rowCountText = computed(() =>
   getRowCountText(filteredRows.value.rows.length, localState.rows.length, isFiltered.value),
 )
 
-// The values each category filter offers, from all the rows rather than the ones shown, so picking one keeps the rest
+// The values each category filter offers, from all the rows rather than the ones shown, so picking one keeps the rest,
+// and the chosen values no row has (see getCategoryFilterOptions)
 const columnIdToCategoryOptionsMap = computed(
   () =>
     new Map(
       filterableColumns.value
         .filter((column) => getFilterMode(column) === 'category')
-        .map((column) => [column.id, getCategoryOptions(localState.rows, column.id)]),
+        .map((column) => [
+          column.id,
+          getCategoryFilterOptions(
+            getCategoryOptions(localState.rows, column.id),
+            columnIdToFilterMap.value[column.id],
+          ),
+        ]),
     ),
 )
 
@@ -282,10 +321,21 @@ function toggleRow(rowId: string) {
   expandedRowIds.value = ids
 }
 
-function setTreeSort(event: DataTableSortEvent | DataTableStateEvent) {
-  treeSort.value =
-    typeof event.sortField === 'string' && event.sortOrder
-      ? { field: event.sortField, order: event.sortOrder }
+// The column a DataTable sort field (see initializeColumnIdToSortFieldMap) sorts by
+function getSortColumnId(sortField: string): string | undefined {
+  const result =
+    [...columnIdToSortFieldMap].find(([, field]) => field === sortField)?.[0] ??
+    localState.columns.find((column) => sortField.startsWith(`cells.${column.id}.`))?.id
+  return result
+}
+
+// From DataTable, as the user sorts, or as it restores the sort it kept (stateStorage)
+function setSort(event: DataTableSortEvent | DataTableStateEvent) {
+  const columnId =
+    typeof event.sortField === 'string' ? getSortColumnId(event.sortField) : undefined
+  sort.value =
+    columnId && (event.sortOrder === 1 || event.sortOrder === -1)
+      ? { columnId, order: event.sortOrder }
       : null
 }
 
@@ -359,7 +409,7 @@ onMounted(() => {
   if (scrollerEl) {
     scrollerEl.addEventListener('scroll', onScroll)
     // Restore scroll
-    if (props.initialScrollPosition ?? 0 > 0) {
+    if ((props.initialScrollPosition ?? 0) > 0) {
       setTimeout(() => {
         scrollerEl.scrollTo({ top: props.initialScrollPosition })
       }, 0)
@@ -557,6 +607,34 @@ function initializeColumnIdToSortFieldMap() {
 
 initializeColumnIdToSortFieldMap()
 
+// The DataTable field the table is sorted by. Reads the rows, as the field a column sorts by depends on its cells
+// (initializeColumnIdToSortFieldMap runs again when they change).
+const sortField = computed(() => {
+  void localState.rows
+  const result = sort.value ? columnIdToSortFieldMap.get(sort.value.columnId) : undefined
+  return result
+})
+
+const viewState = computed((): TableViewState => ({
+  search: search.value,
+  columnIdToFilterMap: columnIdToFilterMap.value,
+  sort: sort.value,
+}))
+
+watch(
+  viewState,
+  (state) => {
+    emit('update:viewState', state)
+    if (isViewStateInRouteQuery && router) {
+      replaceRouteQuery(
+        router,
+        toTableViewQuery(state, { columns: localState.columns, isSearchable: props.isSearchable }),
+      )
+    }
+  },
+  { immediate: true },
+)
+
 /**
  * Enhanced rows with null character preprocessing for empty string sorting.
  * Replaces a blank displayValue (empty, or none at all, including a column the row has no cell for) and an empty
@@ -620,10 +698,12 @@ const tableRows = computed((): Array<TableRow | VisibleTableRow> => {
     return enhancedRows.value
   }
 
-  const sort = treeSort.value
-  const sortedRows = sort
-    ? sortTree(enhancedRows.value, (row) => resolveFieldPath(row, sort.field), sort.order)
-    : enhancedRows.value
+  const field = sortField.value
+  const order = sort.value?.order
+  const sortedRows =
+    field && order
+      ? sortTree(enhancedRows.value, (row) => resolveFieldPath(row, field), order)
+      : enhancedRows.value
   return flattenVisibleRows(sortedRows, expandedRowIds.value)
 })
 
@@ -757,19 +837,32 @@ watch(rowFilter, () => {
         :showGridlines="borders === 'grid'"
         tableStyle="min-width: 100%;"
         :virtualScrollerOptions="virtualScrollerOptions"
+        :sortField="sortField"
+        :sortOrder="sort?.order"
         stateStorage="session"
-        :stateKey="localState.id"
+        :stateKey="isViewStateInRouteQuery ? undefined : localState.id"
         :resizable-columns="false"
         size="small"
-        @sort="setTreeSort"
-        @state-restore="setTreeSort"
+        @sort="setSort"
+        @state-restore="setSort"
       >
         <!-- v-model:sortField="sortingState.sortField"
       v-model:sortOrder="sortingState.sortOrder"
     @state-restore="stateRestore"
     @state-save="stateSave" -->
+        <!-- A table whose search or filters hide every row says so, e.g. filters kept from before the rows reloaded -->
         <template #empty>
-          <div class="text-center">
+          <div v-if="isFiltered && localState.rows.length > 0" class="vuescape-table__no-matches">
+            <p>No rows match the search or filters.</p>
+            <Button
+              label="Clear filters"
+              severity="secondary"
+              size="small"
+              text
+              @click="clearFilters"
+            />
+          </div>
+          <div v-else class="text-center">
             <p>No Results Found</p>
           </div>
         </template>
@@ -864,7 +957,8 @@ watch(rowFilter, () => {
                   v-if="column.isFilterable"
                   :column="column"
                   :label="getColumnLabel(column)"
-                  :options="columnIdToCategoryOptionsMap.get(column.id) ?? []"
+                  :options="columnIdToCategoryOptionsMap.get(column.id)?.options ?? []"
+                  :absentOptions="columnIdToCategoryOptionsMap.get(column.id)?.absentValues ?? []"
                   :filter="columnIdToFilterMap[column.id]"
                   @update:filter="setColumnFilter(column.id, $event)"
                 />
@@ -913,6 +1007,13 @@ watch(rowFilter, () => {
 }
 .vuescape-table__toolbar--elsewhere .vuescape-table__row-count {
   order: -1;
+}
+/* The empty table's note that the search or filters hide every row, with a way to clear them */
+.vuescape-table__no-matches {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.25rem;
 }
 .vuescape-table__footnotes {
   margin-top: 0.5rem;

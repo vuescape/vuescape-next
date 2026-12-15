@@ -47,6 +47,15 @@ export interface RetainConfig {
    * gets the last value seen in the same scope; one that includes it always wins. Single-value params only.
    */
   params?: ReadonlyArray<string>
+
+  /**
+   * OPTIONAL Whether the page's tables put their search, column filters and sort in the query (see
+   * toTableViewQuery), next to the selected tab (TableTabs), so a reload or a shared link shows the table as it was.
+   * Only the tables shown are in the query: a page's tabs keep the others' while the page is open. Their keys are
+   * unprefixed (the columns' ids), so the page should show one table at a time with filters or a search.
+   * Undefined: false.
+   */
+  tableState?: boolean
 }
 
 /**
@@ -74,6 +83,13 @@ function sanitizeQuery(q: Q, blocklist = DEFAULT_BLOCKLIST): Q {
  */
 export function getRetainConfig(route: RouteLocationNormalized): RetainConfig | undefined {
   return route.meta?.retain as RetainConfig | undefined
+}
+
+/**
+ * Whether the route's tables put their view state in its query (see RetainConfig.tableState).
+ */
+export function isTableStateInQuery(route: RouteLocationNormalized): boolean {
+  return getRetainConfig(route)?.tableState === true
 }
 
 /**
@@ -202,6 +218,6 @@ export const useRetainQueryStore = defineStore('useRetainQuery', () => {
     save,
     restore,
     restoreParams,
-    clear
+    clear,
   }
 })

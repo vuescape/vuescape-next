@@ -1,32 +1,44 @@
 import type { Ref } from 'vue'
-import { onMounted, ref, watch } from 'vue'
+import { ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { getRetainConfig, useRetainQueryStore } from '../stores/useRetainQueryStore'
+import { replaceRouteQuery } from '../utils/routeQuery'
 
+/**
+ * A value kept in the page's query under queryKey (and in the retain store, see installRetainQueryGuards) when the
+ * route opts in with meta.retain; otherwise a plain ref holding defaultValue. It starts from the query, else the
+ * retain store, else defaultValue, as the component sets up, so its first render already shows it.
+ */
 export function useRetainedField<T>(
   queryKey: string,
   defaultValue: T,
   encode?: (v: T) => string,
   decode?: (v: string) => T,
   // optional override to disable URL syncing even if route.meta is true
-  forceUrlSync?: boolean
+  forceUrlSync?: boolean,
 ): { value: Ref<T> } {
   const route = useRoute()
   const router = useRouter()
   const retained = useRetainQueryStore()
-  const value = ref<T>(defaultValue)
 
   const retainConfig = getRetainConfig(route)
   const routeWantsRetention = !!retainConfig
   const syncUrl = forceUrlSync ?? routeWantsRetention
 
-  onMounted(() => {
+  function save(v: T) {
+    const encoded = encode ? encode(v) : String(v)
+    retained.save({ ...route, query: { ...route.query, [queryKey]: encoded } } as any)
+    if (syncUrl && route.query[queryKey] !== encoded) {
+      replaceRouteQuery(router, { [queryKey]: encoded })
+    }
+  }
+
+  function getInitialValue(): T {
     if (!routeWantsRetention) {
-      return // behave like a normal uncontrolled field
+      return defaultValue
     }
     const fromQueryRaw = route.query[queryKey]
     const fromStoreRaw = retained.restore(route)?.[queryKey]
-
     const first =
       typeof fromQueryRaw === 'string'
         ? fromQueryRaw
@@ -34,34 +46,25 @@ export function useRetainedField<T>(
           ? fromStoreRaw
           : undefined
 
-    value.value = first != null ? (decode ? decode(first) : (first as unknown as T)) : defaultValue
+    return first != null ? (decode ? decode(first) : (first as unknown as T)) : defaultValue
+  }
 
-    const encoded = encode ? encode(value.value) : String(value.value)
-    retained.save({ ...route, query: { ...route.query, [queryKey]: encoded } } as any)
-    if (syncUrl && fromQueryRaw !== encoded) {
-      router.replace({ query: { ...route.query, [queryKey]: encoded } })
-    }
-  })
+  const value = ref(getInitialValue()) as Ref<T>
+  if (routeWantsRetention) {
+    save(value.value)
+  }
 
   watch(
     value,
     (v, prev) => {
-      if (!routeWantsRetention) {
+      if (!routeWantsRetention || Object.is(v, prev)) {
         return
       }
-      if (Object.is(v, prev)) {
-        return
-      }
-      const encoded = encode ? encode(v) : String(v)
-      retained.save({ ...route, query: { ...route.query, [queryKey]: encoded } } as any)
-      if (syncUrl && route.query[queryKey] !== encoded) {
-        router.replace({ query: { ...route.query, [queryKey]: encoded } })
-      }
+      save(v)
     },
-    { flush: 'post' }
+    { flush: 'post' },
   )
 
-  // Explicitly cast to Ref<T> to satisfy return value.
-  const result = { value: value as Ref<T> }
+  const result = { value }
   return result
 }

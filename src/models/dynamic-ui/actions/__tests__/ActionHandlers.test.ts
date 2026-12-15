@@ -4,6 +4,7 @@ import type { Router } from 'vue-router'
 import { ReportPaneKind } from '../../../feature/ReportPaneKind'
 import { handleActionAsync } from '../ActionHandlers'
 import type { InvokeAction } from '../InvokeAction'
+import type { LoadAction } from '../LoadAction'
 
 describe('handleActionAsync', () => {
   const router = {} as Router
@@ -39,5 +40,16 @@ describe('handleActionAsync', () => {
     ).rejects.toThrow(
       'No handler for action.invoke: https://api.example.com/Lockers/1/Files/2/Hold',
     )
+  })
+
+  it('should refuse a load action, which the component that shows its content carries out', async () => {
+    const loadAction: LoadAction = {
+      typeName: 'action.load',
+      payload: { url: 'https://api.example.com/Processing?tab=failures' },
+    }
+
+    await expect(
+      handleActionAsync({ action: loadAction, paneKind: ReportPaneKind.None }, router, vi.fn()),
+    ).rejects.toThrow('https://api.example.com/Processing?tab=failures')
   })
 })

@@ -17,7 +17,8 @@ import type { NoAction } from './NoAction'
  * @param invokeAsync - OPTIONAL function that sends an invoke action's request and shows its result; the host supplies
  * it, as only the host knows how to call its API (e.g. with authorization) and what to reload afterwards.
  * @returns A promise that resolves when the action has been handled.
- * @throws Will throw an error if the action type is unknown, or it is an invoke action and there is no invokeAsync.
+ * @throws Will throw an error if the action type is unknown, it is an invoke action and there is no invokeAsync, or it
+ * is a load action, which the component that shows its content carries out instead.
  */
 export async function handleActionAsync(
   state: { action: Action; paneKind: ReportPaneKind },
@@ -34,6 +35,12 @@ export async function handleActionAsync(
       throw new Error('No handler for action.invoke: ' + state.action.payload.url)
     }
     await invokeAsync(state.action)
+  } else if (state.action.typeName === 'action.load') {
+    // The content has nowhere to go from here: the component that shows it loads it (see LoadAction)
+    throw new Error(
+      'action.load is carried out by the component that shows its content, e.g. TableTabs: ' +
+        state.action.payload.url
+    )
   } else if (state.action.typeName === 'action.noAction') {
     handleNoAction(state.action, state.paneKind)
   } else {

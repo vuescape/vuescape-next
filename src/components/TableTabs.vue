@@ -6,12 +6,26 @@
  *
  * Tabs are lazy loaded so that @see VuescapeTable is rendered when using VirutalScroller.
  * If lazy loading is not used, the table will not render any rows. The consequence of lazy
- * loading is that the table is created and destroyed each time the tab is selected so
- * we need to reset the table state (in this case scroll position) each time the tab is selected.
+ * loading is that the table is created and destroyed each time the tab is selected, so this
+ * component keeps each tab's table state while the user is on another tab: its scroll position,
+ * search, filters and sort (TableViewState), which the table starts from when its tab shows again,
+ * as tabs in an app do.
  *
- * A tab may be deferred: it has no table, only an onSelectAction that loads its content (e.g. navigates
- * to the route that renders the report with that tab's table). The tab named by activeTabId is shown
- * initially, or else the first tab with a table.
+ * When the route opts in (meta.retain), the selected tab is in the page's query (`tab`), and with
+ * meta.retain.tableState the shown tab's table state is too, so a reload or a shared link shows the
+ * tab as it was; the other tabs' are kept only while the page is open.
+ *
+ * A tab may be deferred: it has no table, only an onSelectAction that loads its content. A load action
+ * (action.load) gets the tab with its table from the host (LoadActionHandlerKey) every time the tab is
+ * shown, so its rows are never older than the last switch to it: only the shown tab's table is kept, and
+ * the tabs may come with the table of the one shown first, saving its first load. The load also updates
+ * that tab's label and badge, not the other tabs'. Meanwhile the tab shows a spinner, or a Try again
+ * button when the load fails. Another action, e.g. a navigation to the route that renders the report
+ * with that tab's table, is performed as it is. The tab named by activeTabId is shown initially, or else
+ * the first tab with a table.
+ *
+ * A tab whose rows are replaced while it isn't shown (it loads them again, or new tabs arrive, e.g. the
+ * page's Refresh) starts at the top; its search, filters and sort stay, applied to the new rows.
  *
  * A tab's badge, e.g. how many items it holds, is shown after its label.
  *
@@ -30,6 +44,7 @@ export default {}
 
 <script lang="ts" setup>
 import Badge from 'primevue/badge'
+import Button from 'primevue/button'
 import Tab from 'primevue/tab'
 import TabList from 'primevue/tablist'
 import TabPanel from 'primevue/tabpanel'
@@ -38,12 +53,22 @@ import Tabs from 'primevue/tabs'
 import { defineAsyncComponent } from 'vue'
 
 import type { SelectChangeEvent } from 'primevue/select'
-import { computed, inject, provide, ref, useId, watch } from 'vue'
-import { useRouter } from 'vue-router'
-import { TableTabsRowEndKey, VuescapeTableToolbarTargetKey } from './injectionKeys'
+import { computed, inject, provide, ref, shallowRef, useId, watch } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
+import {
+  LoadActionHandlerKey,
+  TableTabsRowEndKey,
+  VuescapeTableToolbarTargetKey,
+} from './injectionKeys'
+import vLoading from '../directives/loading'
 import { useRetainedField } from '../composables/useRetainedField'
+import { isTableStateInQuery } from '../stores/useRetainQueryStore'
+import { replaceRouteQuery } from '../utils/routeQuery'
+import { getTableViewQueryKeys, INITIAL_TABLE_VIEW_STATE } from '../utils/tableViewState'
+import type { TableViewState } from '../utils/tableViewState'
 import type { TableTabsProps } from '../models/componentProps/TableTabsProps'
 import type { Action } from '../models/dynamic-ui/actions/Action'
+import type { TableTab } from '../models/dynamic-ui/TableTab'
 import type { BadgeSeverity } from '../models/dynamic-ui/BadgeSeverity'
 import { handleNavigationActionAsync } from '../models/dynamic-ui/actions/ActionHandlers'
 import { ReportPaneKind } from '../models/feature/ReportPaneKind'
@@ -59,10 +84,36 @@ const TAB_CROSS_FADE_MAX_WAIT_MS = 300
 const props = defineProps<TableTabsProps>()
 
 const actionStore = useActionStore()
+const route = useRoute()
 const router = useRouter()
 
 // What an ancestor puts at the end of the row of tabs, e.g. its page's Refresh button
 const rowEnd = inject(TableTabsRowEndKey, undefined)
+// Gets a deferred tab with its table, for a tab whose onSelectAction is a load action
+const loadActionHandler = inject(LoadActionHandlerKey, undefined)
+
+// The shown tab with its table, when it is one that loads its table each time it's shown
+const loadedTab = shallowRef<TableTab>()
+// The shown tab's load, while it is under way or once it has failed. Replaced when the user goes to another tab or new
+// tabs arrive, so a load they overtook can't show its table.
+const tabLoad = shallowRef<{ tabId: string; hasFailed: boolean }>()
+// The label and badge each tab last loaded with, until new tabs arrive
+const tabIdToLoadedTitleMap = shallowRef(new Map<string, Pick<TableTab, 'label' | 'badge'>>())
+
+// The tabs as they are shown: one that loads its table has it only while it's the shown tab
+const shownTabs = computed(() =>
+  props.tabs.map((tab) => {
+    if (!isLoadTab(tab)) {
+      return tab
+    }
+    const result: TableTab = {
+      ...tab,
+      ...tabIdToLoadedTitleMap.value.get(tab.id),
+      table: loadedTab.value?.id === tab.id ? loadedTab.value.table : undefined,
+    }
+    return result
+  }),
+)
 
 // One tab, with no select and nothing at the end of the row, needs no row of tabs
 const hasTabRow = computed(() => props.tabs.length > 1 || !!props.selectComponent || !!rowEnd)
@@ -85,29 +136,102 @@ function getDefaultTabId(tabs: TableTabsProps['tabs']) {
 const initialTabId = getDefaultTabId(props.tabs)
 const queryKey = 'tab'
 
-// Auto: if route.meta.retainQuery is true, this will sync to URL+store.
-// If false, it just behaves like a normal local state ref.
+// Auto: if route.meta.retain is set, this will sync to URL+store.
+// If not, it just behaves like a normal local state ref.
 const { value: activeTab } = useRetainedField<string>(queryKey, initialTabId)
+// A tab the query names that the tabs don't have (e.g. from an old link) shows the default tab instead
+if (!props.tabs.some((tab) => tab.id === activeTab.value)) {
+  activeTab.value = initialTabId
+}
 
-// if (props.tabs.some((_) => _.id === initalTabId) === false) {
-//   activeTab.value = initalTabId
-// }
 const selectedEntity = ref<string | null>(null)
 
+// Where each tab's table was scrolled to when the user left it, for the tables whose rows haven't changed since
 const tableToInitialScrollPositionMap = new Map<string, number>()
-props.tabs.forEach((tab) => {
-  if (tab.table) {
-    tableToInitialScrollPositionMap.set(tab.id, tab.table.payload?.initialScrollPosition ?? 0)
-  }
-})
 
 function updateInitialScrollPosition(tabId: string, scrollPosition: number) {
   tableToInitialScrollPositionMap.set(tabId, scrollPosition)
 }
 
-function getInitialScrollPosition(tabId: string) {
-  const result = tableToInitialScrollPositionMap.get(tabId) ?? 0
+// Where the tab's table was left, else where its table asks to start
+function getInitialScrollPosition(tab: TableTab) {
+  const result =
+    tableToInitialScrollPositionMap.get(tab.id) ?? tab.table?.payload?.initialScrollPosition ?? 0
   return result
+}
+
+// Whether the shown tab's table puts its search, filters and sort in the page's query (see RetainConfig.tableState)
+const isTableStateInRouteQuery = isTableStateInQuery(route)
+
+// Each tab's table state, as its table last reported it, to start from when the tab shows again
+const tabIdToViewStateMap = new Map<string, TableViewState>()
+// The tab shown first, whose table starts from the page's query when that holds its state
+const firstShownTabId = activeTab.value
+
+function updateViewState(tabId: string, viewState: TableViewState) {
+  tabIdToViewStateMap.set(tabId, viewState)
+}
+
+// Undefined leaves the table to start from the page's query (when it holds the table's state) or else afresh
+function getInitialViewState(tabId: string) {
+  const result =
+    tabIdToViewStateMap.get(tabId) ??
+    (tabId === firstShownTabId ? undefined : INITIAL_TABLE_VIEW_STATE)
+  return result
+}
+
+function isLoadTab(tab: TableTab | undefined) {
+  const result = tab?.onSelectAction?.typeName === 'action.load'
+  return result
+}
+
+/**
+ * Loads the shown tab's table, when its onSelectAction is a load action. A tab that comes back without a table counts as
+ * a failed load.
+ */
+async function loadTabAsync(tabId: string) {
+  const action = props.tabs.find((tab) => tab.id === tabId)?.onSelectAction
+  if (action?.typeName !== 'action.load') {
+    return
+  }
+
+  const load = { tabId, hasFailed: false }
+  tabLoad.value = load
+  let newTab: TableTab | null = null
+  try {
+    if (loadActionHandler) {
+      newTab = (await loadActionHandler(action)) as TableTab | null
+    } else {
+      console.error('No LoadActionHandlerKey is provided to load the tab from', action.payload.url)
+    }
+  } catch (error) {
+    console.error('The tab could not be loaded from', action.payload.url, error)
+  }
+  // The user went to another tab meanwhile, or new tabs arrived
+  if (tabLoad.value !== load) {
+    return
+  }
+
+  if (newTab?.table) {
+    const { label, badge } = newTab
+    // Its rows may have changed since the user scrolled them
+    tableToInitialScrollPositionMap.delete(tabId)
+    tabIdToLoadedTitleMap.value = new Map(tabIdToLoadedTitleMap.value).set(tabId, { label, badge })
+    loadedTab.value = { ...newTab, id: tabId }
+    tabLoad.value = undefined
+  } else {
+    tabLoad.value = { tabId, hasFailed: true }
+  }
+}
+
+/** Shows the table the tabs came with for the shown tab, when it is one that loads its table, else loads it */
+function showSentTab() {
+  const tab = props.tabs.find((t) => t.id === activeTab.value)
+  tabLoad.value = undefined
+  loadedTab.value = isLoadTab(tab) && tab?.table ? tab : undefined
+  if (!loadedTab.value) {
+    void loadTabAsync(activeTab.value)
+  }
 }
 
 // A badge without a severity ('none', null or not given) is shown in contrast, as BadgeSeverity describes
@@ -141,12 +265,12 @@ function onTableReady(tabId: string) {
  * since they click it as well.
  */
 function onTabRowInput(event: MouseEvent | KeyboardEvent) {
-  const tabId = (event.target as Element | null)?.closest<HTMLElement>('[data-table-tab-id]')?.dataset
-    .tableTabId
+  const tabId = (event.target as Element | null)?.closest<HTMLElement>('[data-table-tab-id]')
+    ?.dataset.tableTabId
   const isTabWithTable =
     tabId !== undefined &&
     tabId !== activeTab.value &&
-    !!props.tabs.find((tab) => tab.id === tabId)?.table
+    !!shownTabs.value.find((tab) => tab.id === tabId)?.table
   if (!isTabWithTable || !canCrossFade()) {
     return
   }
@@ -177,22 +301,57 @@ async function performActionAsync(action: Action) {
   }
 }
 
-// New tabs with the same ID (e.g. a refresh, see PaneComponentRenderer) keep the selected tab, unless it's gone
+// New tabs with the same ID (e.g. a refresh, see PaneComponentRenderer) keep the selected tab, unless it's gone. The
+// tables not shown start at the top: their rows may have changed. The shown table keeps its place when the new tabs have
+// it, updating in place; when they leave it to load, it loads again.
 watch(
   () => props.tabs,
   (tabs) => {
+    tabIdToLoadedTitleMap.value = new Map()
+
     if (!tabs.some((tab) => tab.id === activeTab.value)) {
       activeTab.value = getDefaultTabId(tabs)
     }
+
+    for (const tabId of [...tableToInitialScrollPositionMap.keys()]) {
+      if (tabId !== activeTab.value) {
+        tableToInitialScrollPositionMap.delete(tabId)
+      }
+    }
+
+    showSentTab()
   },
 )
 
-watch(activeTab, async (tabId) => {
+watch(activeTab, async (tabId, previousTabId) => {
+  // The tab left keeps its table state here, not in the query, where the shown tab's table puts its own
+  const previousTable = shownTabs.value.find((tab) => tab.id === previousTabId)?.table
+  if (isTableStateInRouteQuery && previousTable) {
+    replaceRouteQuery(
+      router,
+      Object.fromEntries(
+        getTableViewQueryKeys(previousTable.payload).map((key) => [key, undefined]),
+      ),
+    )
+  }
+
+  // New tabs without the tab shown before have already shown this one (showSentTab)
+  if (loadedTab.value?.id === tabId || tabLoad.value?.tabId === tabId) {
+    return
+  }
+  loadedTab.value = undefined
+  tabLoad.value = undefined
+
   const action = props.tabs.find((tab) => tab.id === tabId)?.onSelectAction
-  if (action) {
+  if (action?.typeName === 'action.load') {
+    await loadTabAsync(tabId)
+  } else if (action) {
     await performActionAsync(action)
   }
 })
+
+// The tab shown first may be without its table too, e.g. the tab a link names
+showSentTab()
 </script>
 
 <template>
@@ -205,7 +364,7 @@ watch(activeTab, async (tabId) => {
       @keydown.capture="onTabRowInput"
     >
       <TabList>
-        <Tab v-for="tab in props.tabs" :key="tab.id" :value="tab.id" :data-table-tab-id="tab.id">
+        <Tab v-for="tab in shownTabs" :key="tab.id" :value="tab.id" :data-table-tab-id="tab.id">
           <span class="inline-flex items-center gap-2">
             {{ tab.label }}
             <Badge
@@ -227,15 +386,31 @@ watch(activeTab, async (tabId) => {
       </div>
     </div>
     <TabPanels>
-      <TabPanel v-for="tab in props.tabs" :key="tab.id" :value="tab.id">
+      <TabPanel v-for="tab in shownTabs" :key="tab.id" :value="tab.id">
         <VuescapeTable
           v-if="tab.table"
           v-bind="tab.table.payload"
           :id="tableKey(tab.id)"
-          :initialScrollPosition="getInitialScrollPosition(tab.id)"
+          :initialScrollPosition="getInitialScrollPosition(tab)"
+          :initialViewState="getInitialViewState(tab.id)"
           @update:scrollPosition="updateInitialScrollPosition(tab.id, $event)"
+          @update:viewState="updateViewState(tab.id, $event)"
           @ready="onTableReady(tab.id)"
         ></VuescapeTable>
+        <div
+          v-else-if="tabLoad?.tabId === tab.id && tabLoad.hasFailed"
+          class="flex items-center gap-4 py-4"
+        >
+          <p>This tab could not be loaded.</p>
+          <Button
+            label="Try again"
+            severity="secondary"
+            outlined
+            size="small"
+            @click="void loadTabAsync(tab.id)"
+          />
+        </div>
+        <div v-else-if="isLoadTab(tab)" v-loading="true" class="h-64"></div>
         <div v-else-if="!tab.onSelectAction">No Results Found</div>
       </TabPanel>
     </TabPanels>

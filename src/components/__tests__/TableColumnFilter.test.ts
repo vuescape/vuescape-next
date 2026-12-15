@@ -7,16 +7,34 @@ import type { ColumnFilter } from '../../utils/tableFilter'
 import TableColumnFilter from '../TableColumnFilter.vue'
 
 describe('TableColumnFilter', () => {
+  /** Where the filter's table would scroll */
+  function createScrollParent() {
+    const scrollParent = document.createElement('div')
+    scrollParent.className = 'scroll-parent'
+    scrollParent.style.overflow = 'auto'
+    document.body.appendChild(scrollParent)
+    return scrollParent
+  }
+
   describe('a pick list', () => {
     const column: TableColumn = { id: 'status', isFilterable: true, filterMode: 'category' }
 
     afterEach(() => {
+      vi.useRealTimers()
       document.body.innerHTML = ''
     })
 
-    async function mountPickList() {
+    async function mountPickList(
+      props: Partial<InstanceType<typeof TableColumnFilter>['$props']> = {},
+    ) {
       const wrapper = mount(TableColumnFilter, {
-        props: { column, label: 'Status', options: ['Abandoned', 'Parsed'], filter: undefined },
+        props: {
+          column,
+          label: 'Status',
+          options: ['Abandoned', 'Parsed'],
+          filter: undefined,
+          ...props,
+        },
         attachTo: document.body,
         global: { plugins: [PrimeVue] },
       })
@@ -39,6 +57,50 @@ describe('TableColumnFilter', () => {
       // Assert
       expect(wrapper.emitted('update:filter')).toEqual([[{ mode: 'category', values: ['Parsed'] }]])
       expect((multiSelect.vm as unknown as { overlayVisible: boolean }).overlayVisible).toBe(true)
+      wrapper.unmount()
+    })
+
+    it('should stay open when a pick scrolls the table, by leaving fewer rows', async () => {
+      // Arrange
+      vi.useFakeTimers()
+      const wrapper = mount(TableColumnFilter, {
+        props: { column, label: 'Status', options: ['Abandoned', 'Parsed'], filter: undefined },
+        attachTo: createScrollParent(),
+        // PrimeVue listens for scrolls once the list's transition ends
+        global: { plugins: [PrimeVue], stubs: { transition: false } },
+      })
+      await nextTick()
+      const multiSelect = wrapper.findComponent({ name: 'MultiSelect' })
+      await multiSelect.trigger('click')
+      await vi.advanceTimersByTimeAsync(1000)
+
+      // Act
+      document.body.querySelector<HTMLElement>('.p-multiselect-option')!.click()
+      wrapper.element.closest('.scroll-parent')!.dispatchEvent(new Event('scroll'))
+      await vi.advanceTimersByTimeAsync(1000)
+
+      // Assert
+      expect(wrapper.emitted('update:filter')).toHaveLength(1)
+      expect((multiSelect.vm as unknown as { overlayVisible: boolean }).overlayVisible).toBe(true)
+      wrapper.unmount()
+    })
+
+    it('should mark a chosen value that no row has now, so the user sees why rows are left out', async () => {
+      // Act
+      const { wrapper } = await mountPickList({
+        options: ['Abandoned', 'Parsed', 'Unmapped Lines'],
+        absentOptions: ['Unmapped Lines'],
+        filter: { mode: 'category', values: ['Unmapped Lines'] },
+      })
+
+      // Assert
+      const options = [...document.body.querySelectorAll<HTMLElement>('.p-multiselect-option')]
+      expect(options.map((option) => option.textContent?.replace(/\s+/g, ' ').trim())).toEqual([
+        'Abandoned',
+        'Parsed',
+        'Unmapped Lines no rows',
+      ])
+      expect(options[2].getAttribute('aria-selected')).toBe('true')
       wrapper.unmount()
     })
 
@@ -68,8 +130,9 @@ describe('TableColumnFilter', () => {
     function mountDateFilter(filter: ColumnFilter | undefined = undefined) {
       return mount(TableColumnFilter, {
         props: { column, label: 'Processed', options: [], filter },
-        attachTo: document.body,
-        global: { plugins: [PrimeVue] },
+        attachTo: createScrollParent(),
+        // PrimeVue listens for scrolls once the calendar's transition ends
+        global: { plugins: [PrimeVue], stubs: { transition: false } },
       })
     }
 
@@ -151,6 +214,49 @@ describe('TableColumnFilter', () => {
         (wrapper.findComponent({ name: 'DatePicker' }).vm as unknown as { overlayVisible: boolean })
           .overlayVisible,
       ).toBe(false)
+      wrapper.unmount()
+    })
+
+    it('should stay open after the first day, even when the table scrolls, and close after both', async () => {
+      // Arrange
+      vi.useFakeTimers()
+      vi.setSystemTime(new Date(2026, 11, 8, 15, 30))
+      const wrapper = mountDateFilter()
+      const isOpen = () =>
+        (wrapper.findComponent({ name: 'DatePicker' }).vm as unknown as { overlayVisible: boolean })
+          .overlayVisible
+      // PrimeVue mounts what holds the calendar a tick later, and only then runs its opening transition
+      await nextTick()
+      await openCalendar(wrapper)
+      await vi.advanceTimersByTimeAsync(1000)
+
+      async function pickDay(day: number) {
+        const days = document.body.querySelectorAll<HTMLElement>(
+          'td:not(.p-datepicker-other-month) > .p-datepicker-day',
+        )
+        ;[...days].find((cell) => cell.textContent?.trim() === String(day))!.click()
+        await wrapper.setProps({
+          filter: wrapper.emitted<[ColumnFilter]>('update:filter')!.at(-1)![0],
+        })
+        // Fewer rows than the table was scrolled past scroll it
+        wrapper.element.closest('.scroll-parent')!.dispatchEvent(new Event('scroll'))
+        await vi.advanceTimersByTimeAsync(1000)
+      }
+
+      // Act
+      await pickDay(2)
+
+      // Assert
+      expect(isOpen()).toBe(true)
+
+      // Act
+      await pickDay(4)
+
+      // Assert
+      expect(isOpen()).toBe(false)
+      expect(wrapper.emitted('update:filter')!.at(-1)).toEqual([
+        { mode: 'date', from: new Date(2026, 11, 2), to: new Date(2026, 11, 4) },
+      ])
       wrapper.unmount()
     })
 

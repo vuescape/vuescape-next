@@ -5,8 +5,9 @@
  * This is a Vue Single File Component (SFC) that renders the filter in a table column's header, by the column's filter
  * mode (see getFilterMode): text to look for, the values to keep, a range of days, or yes or no. Text applies once the
  * user stops typing. The range of days has quick picks below its calendar: Today, Week (the last 7 days) and Month (the
- * last month), each ending today, with Clear and Done beside them. A pick list stays open for more picks; its Done
- * button (or Escape, or clicking elsewhere) closes it.
+ * last month), each ending today, with Clear and Done beside them. The calendar stays open until both days are picked,
+ * and a pick list for more picks; Done (or Escape, or clicking elsewhere) closes either before that. A chosen value no row has now stays in the pick list, marked
+ * "no rows", so the user sees why rows are left out and can clear it (see getCategoryFilterOptions).
  */
 export default {}
 </script>
@@ -30,6 +31,8 @@ const props = defineProps<{
   label: string
   /** The values a category filter offers. */
   options: ReadonlyArray<string>
+  /** The options chosen that no row has now, marked as such. Undefined: none. */
+  absentOptions?: ReadonlyArray<string>
   /** What the user has chosen. Undefined: nothing. */
   filter: ColumnFilter | undefined
 }>()
@@ -46,6 +49,17 @@ const booleanOptions = [
   { label: 'Yes', value: true },
   { label: 'No', value: false },
 ]
+
+/** What this uses of PrimeVue's (4.5.5) own state in DatePicker and MultiSelect, which have no props for it. */
+interface PickerOverlay {
+  overlayVisible: boolean
+  scrollHandler: {
+    bindScrollListener: () => void
+    unbindScrollListener: () => void
+    destroy: () => void
+  } | null
+  alignOverlay: () => void
+}
 
 const datePickerRef = ref<InstanceType<typeof DatePicker> | null>(null)
 const multiSelectRef = ref<InstanceType<typeof MultiSelect> | null>(null)
@@ -90,10 +104,9 @@ function setDateRange(value: Date | Array<Date | null> | null | undefined) {
   emit('update:filter', { mode: 'date', from: from ?? null, to: to ?? null })
 }
 
-// Closes the calendar, for Done and the quick picks. PrimeVue (4.5.5) has no method for it: overlayVisible is the
-// picker's own state.
+// Closes the calendar, for Done and the quick picks. PrimeVue has no method for it.
 function closeCalendar() {
-  const datePicker = datePickerRef.value as unknown as { overlayVisible: boolean } | null
+  const datePicker = datePickerRef.value as unknown as PickerOverlay | null
   if (datePicker) {
     datePicker.overlayVisible = false
   }
@@ -110,6 +123,32 @@ function setDatePreset(preset: DateFilterPreset) {
 function setBooleanValue(value: boolean | null | undefined) {
   emit('update:filter', { mode: 'boolean', value: value ?? null })
 }
+
+/**
+ * Makes an open calendar or pick list follow its box when something scrolls. PrimeVue closes it instead, but a pick
+ * itself can scroll the table, by leaving fewer rows than it was scrolled past, and the user may not be done. PrimeVue
+ * makes its own handler only when the picker has none.
+ */
+function keepOpenOnScroll(picker: PickerOverlay) {
+  const align = () => picker.alignOverlay()
+  const unbind = () => window.removeEventListener('scroll', align, true)
+  picker.scrollHandler = {
+    // Capturing, as a scroll doesn't bubble
+    bindScrollListener: () => window.addEventListener('scroll', align, true),
+    unbindScrollListener: unbind,
+    destroy: unbind,
+  }
+}
+
+watch(
+  () => datePickerRef.value ?? multiSelectRef.value,
+  (picker) => {
+    if (picker) {
+      keepOpenOnScroll(picker as unknown as PickerOverlay)
+    }
+  },
+  { flush: 'post', immediate: true },
+)
 
 // Clearing every filter (VuescapeTable's Clear filters) clears the text as typed too
 watch(
@@ -149,6 +188,15 @@ watch(
       fluid
       @update:modelValue="setCategoryValues"
     >
+      <template #option="{ option }">
+        <span>{{ option }}</span>
+        <span
+          v-if="props.absentOptions?.includes(option)"
+          class="vuescape-table-column-filter__absent"
+        >
+          no rows
+        </span>
+      </template>
       <!-- Dismissal only: the filter applies on every change, so Done has no apply semantics -->
       <template #footer>
         <div class="flex justify-end p-1 pt-0">
@@ -163,14 +211,15 @@ watch(
       :ariaLabel="ariaLabel"
       :manualInput="false"
       selectionMode="range"
+      hideOnRangeSelection
       placeholder="Any date"
       size="small"
       showButtonBar
       fluid
       @update:modelValue="setDateRange"
     >
-      <!-- The quick picks on the left; Clear and Done on the right. Done is dismissal only: the filter applies on
-         every change, including a range's first day alone. -->
+      <!-- The quick picks on the left; Clear and Done on the right. Done is dismissal only, for a range's first day
+         alone: the filter applies on every change, and the calendar closes itself once both days are picked. -->
       <template #buttonbar="{ clearCallback }">
         <div class="flex gap-1">
           <Button
@@ -205,6 +254,12 @@ watch(
 </template>
 
 <style>
+/* A chosen value no row has now: secondary to the value itself. In the pick list, appended to the body. */
+.vuescape-table-column-filter__absent {
+  margin-left: 0.5rem;
+  color: var(--p-text-muted-color);
+  font-size: 0.75rem;
+}
 /* Wide enough for a date range, without widening a column for its filter alone */
 .vuescape-table-column-filter {
   min-width: 8rem;

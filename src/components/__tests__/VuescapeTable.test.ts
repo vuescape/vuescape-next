@@ -7,6 +7,9 @@ import { COVERED_BODY_CELL_CLASS } from '../../utils/tableHeaderRows'
 import { APPEND_ONLY_MAX_CELLS, FALLBACK_SPACE_BELOW_TABLE } from '../../utils/tableLayout'
 import type { VuescapeTableProps } from '../../models/componentProps/VuescapeTableProps'
 import { FILTER_TEXT_DELAY_MS } from '../../utils/tableFilter'
+import type { TableViewState } from '../../utils/tableViewState'
+import { flushPromises } from '@vue/test-utils'
+import { createMemoryHistory, createRouter } from 'vue-router'
 import { VuescapeTableScrollHeightKey, VuescapeTableToolbarTargetKey } from '../injectionKeys'
 import Button from 'primevue/button'
 import PrimeVue from 'primevue/config'
@@ -1139,6 +1142,41 @@ describe('VuescapeTable.vue search and filters', () => {
     expect(getRowCount(wrapper)).toBe('3 rows')
   })
 
+  it('should say when the search and filters hide every row, and clear them from there', async () => {
+    // Arrange
+    const wrapper = mountQueue({
+      isSearchable: true,
+      initialViewState: {
+        search: 'no such hotel',
+        columnIdToFilterMap: { state: { mode: 'category', values: ['Failed'] } },
+        sort: null,
+      },
+    })
+    const noMatches = wrapper.find('.vuescape-table__no-matches')
+    expect(noMatches.text()).toContain('No rows match the search or filters.')
+
+    // Act
+    await noMatches.findComponent(Button).trigger('click')
+
+    // Assert
+    expect(getShownRowIds(wrapper)).toEqual(['1', '2', '3'])
+    expect(wrapper.find('.vuescape-table__no-matches').exists()).toBe(false)
+  })
+
+  it('should say there are no results when the table has no rows, filtered or not', () => {
+    const wrapper = mountQueue({
+      rows: [],
+      initialViewState: {
+        search: '',
+        columnIdToFilterMap: { state: { mode: 'category', values: ['Failed'] } },
+        sort: null,
+      },
+    })
+
+    expect(wrapper.find('.vuescape-table__no-matches').exists()).toBe(false)
+    expect(wrapper.text()).toContain('No Results Found')
+  })
+
   it('should put its search and row count in the element an ancestor gives it, and still search', async () => {
     // Arrange
     vi.useFakeTimers()
@@ -1258,6 +1296,157 @@ describe('VuescapeTable.vue search and filters', () => {
     // Assert
     expect(getShownRowIds(wrapper)).toEqual(['1', '3', '4'])
     expect(getRowCount(wrapper)).toBe('3 of 4 rows')
+  })
+
+  describe('view state', () => {
+    const sortableColumns = queueColumns.map((column) =>
+      column.id === 'modified' ? { ...column, isSortable: true } : column,
+    )
+
+    const viewState: TableViewState = {
+      search: 'notes',
+      columnIdToFilterMap: { state: { mode: 'category', values: ['Parsing', 'Mapped'] } },
+      sort: { columnId: 'modified', order: -1 },
+    }
+
+    function getEmittedViewStates(wrapper: ReturnType<typeof mountQueue>) {
+      return (wrapper.emitted('update:viewState') ?? []).map(([state]) => state as TableViewState)
+    }
+
+    it('should start from the view state it is given, e.g. by its tab showing again', () => {
+      // Act
+      const wrapper = mountQueue({
+        columns: sortableColumns,
+        isSearchable: true,
+        initialViewState: viewState,
+      })
+
+      // Assert
+      const searchBox = wrapper.find('input[aria-label="Search the table"]')
+      expect((searchBox.element as HTMLInputElement).value).toBe('notes')
+      // DataTable sorts a flat table's rows itself, by the field and order it's given
+      expect(getShownRowIds(wrapper)).toEqual(['1', '3'])
+      expect(wrapper.findComponent(DataTable).props('sortField')).toBe(
+        'cells.modified.comparableValue.stringValue',
+      )
+      expect(wrapper.findComponent(DataTable).props('sortOrder')).toBe(-1)
+    })
+
+    it('should still offer, and mark, a chosen category that no row has now', () => {
+      // Act
+      const wrapper = mountQueue({ initialViewState: viewState })
+
+      // Assert
+      expect(wrapper.findComponent(MultiSelect).props('options')).toEqual([
+        'Failed',
+        'Parsing',
+        'Mapped',
+      ])
+      expect(
+        wrapper
+          .findAllComponents(TableColumnFilter)
+          .find((filter) => filter.props('label') === 'State')
+          ?.props('absentOptions'),
+      ).toEqual(['Mapped'])
+    })
+
+    it('should report its view state as it sets up and as the user changes it', async () => {
+      // Arrange
+      const wrapper = mountQueue({ columns: sortableColumns })
+
+      // Act
+      wrapper.findComponent(MultiSelect).vm.$emit('update:modelValue', ['Failed'])
+      await nextTick()
+      await wrapper.find('th[data-p-sortable-column="true"]').trigger('click')
+      await nextTick()
+
+      // Assert
+      const states = getEmittedViewStates(wrapper)
+      expect(states[0]).toEqual({ search: '', columnIdToFilterMap: {}, sort: null })
+      expect(states.at(-1)).toEqual({
+        search: '',
+        columnIdToFilterMap: { state: { mode: 'category', values: ['Failed'] } },
+        sort: { columnId: 'modified', order: 1 },
+      })
+    })
+
+    describe("in the page's query", () => {
+      function createQueueRouter(tableState: boolean) {
+        return createRouter({
+          history: createMemoryHistory(),
+          routes: [
+            {
+              path: '/queue',
+              component: { template: '<div />' },
+              meta: { retain: { scope: () => 'queue', tableState } },
+            },
+          ],
+        })
+      }
+
+      async function mountWithRouter(query: string, tableState = true) {
+        const router = createQueueRouter(tableState)
+        await router.push(`/queue${query}`)
+        const wrapper = mount(VuescapeTable, {
+          props: {
+            id: 'queue-table',
+            columns: sortableColumns,
+            rows: queueRows,
+            isSearchable: true,
+            initialScrollPosition: 0,
+          },
+          global: { plugins: [PrimeVue, router] },
+        })
+        await flushPromises()
+        return { router, wrapper }
+      }
+
+      it('should start from the query, and not from the sort DataTable keeps', async () => {
+        // Act
+        const { wrapper } = await mountWithRouter('?q=lodge&state=Parsing&sort=-modified')
+
+        // Assert
+        expect(getShownRowIds(wrapper)).toEqual(['3'])
+        expect(wrapper.findComponent(DataTable).props('sortOrder')).toBe(-1)
+        expect(wrapper.findComponent(DataTable).props('stateKey')).toBeNull()
+      })
+
+      it('should put the changes in the query, keeping what else it holds', async () => {
+        // Arrange
+        const { router, wrapper } = await mountWithRouter('?tab=failures&state=Parsing')
+
+        // Act
+        wrapper.findComponent(MultiSelect).vm.$emit('update:modelValue', ['Failed', 'Parsing'])
+        wrapper.findComponent(Select).vm.$emit('update:modelValue', true)
+        await flushPromises()
+
+        // Assert
+        expect(router.currentRoute.value.query).toEqual({
+          tab: 'failures',
+          state: ['Failed', 'Parsing'],
+          onHold: 'true',
+        })
+
+        // Act
+        await wrapper.findComponent(Button).trigger('click')
+        await flushPromises()
+
+        // Assert
+        expect(router.currentRoute.value.query).toEqual({ tab: 'failures' })
+      })
+
+      it("should leave the query alone, and keep DataTable's sort, when the route doesn't ask", async () => {
+        // Act
+        const { router, wrapper } = await mountWithRouter('?state=Parsing', false)
+        wrapper.findComponent(Select).vm.$emit('update:modelValue', true)
+        await flushPromises()
+
+        // Assert: only the filter the user chose applies
+        expect(getShownRowIds(wrapper)).toEqual(['2'])
+        expect(router.currentRoute.value.query).toEqual({ state: 'Parsing' })
+        expect(wrapper.findComponent(DataTable).props('stateKey')).toBe('queue-table')
+      })
+    })
   })
 
   it('should open a row kept only for its matching child rows', async () => {

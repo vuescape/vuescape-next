@@ -5,6 +5,7 @@ import type { TableRow } from '../../models/dynamic-ui/TableRow'
 import {
   createRowFilter,
   filterTree,
+  getCategoryFilterOptions,
   getCategoryOptions,
   getCellDate,
   getDateFilterPresetRange,
@@ -232,6 +233,43 @@ describe('createRowFilter', () => {
     const systemUnderTest = createRowFilter(columns, '', { notes: { mode: 'string', text: 'q3' } })
 
     expect(systemUnderTest).toBeNull()
+  })
+
+  it("should ignore a filter made for another filter mode than its column's, e.g. kept from before it changed", () => {
+    const systemUnderTest = createRowFilter(columns, '', {
+      name: { mode: 'category', values: ['Acme'] },
+    })
+
+    expect(systemUnderTest).toBeNull()
+  })
+})
+
+describe('getCategoryFilterOptions', () => {
+  it('should offer the chosen values no cell shows after the ones the cells show, and list them', () => {
+    // Act
+    const actual = getCategoryFilterOptions(['Failed', 'Parsing'], {
+      mode: 'category',
+      values: ['Parsing', 'Unmapped Lines', 'On Hold'],
+    })
+
+    // Assert
+    expect(actual).toEqual({
+      options: ['Failed', 'Parsing', 'Unmapped Lines', 'On Hold'],
+      absentValues: ['Unmapped Lines', 'On Hold'],
+    })
+  })
+
+  it("should offer only the cells' values when nothing chosen is missing, or the filter isn't a category one", () => {
+    const options = ['Failed', 'Parsing']
+
+    expect(getCategoryFilterOptions(options, { mode: 'category', values: ['Failed'] })).toEqual({
+      options,
+      absentValues: [],
+    })
+    expect(getCategoryFilterOptions(options, { mode: 'string', text: 'On Hold' }).options).toEqual(
+      options,
+    )
+    expect(getCategoryFilterOptions(options, undefined).absentValues).toEqual([])
   })
 })
 

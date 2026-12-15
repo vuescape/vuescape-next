@@ -178,7 +178,9 @@ export function getDateFilterPresetRange(
 /**
  * Whether a row matches a search and its columns' filters, or null when neither leaves any row out.
  *
- * @param columns - The table's columns. Only the filterable ones' filters apply.
+ * @param columns - The table's columns. Only the filterable ones' filters apply, and only when made for the column's
+ * filter mode: a filter kept from before the column's mode changed (e.g. a column that became a category one when it
+ * came to have few values) is left out rather than filter rows in a way its column's filter can't show.
  * @param search - What the user searched for. Empty when the table has no search.
  * @param columnIdToFilterMap - The columns' filters, by column id.
  */
@@ -190,8 +192,11 @@ export function createRowFilter(
   const keywords = getKeywords(search)
   const activeFilters = columns
     .filter((column) => column.isFilterable)
-    .map((column) => ({ columnId: column.id, filter: columnIdToFilterMap[column.id] }))
-    .filter(({ filter }) => isColumnFilterActive(filter))
+    .map((column) => ({ column, columnId: column.id, filter: columnIdToFilterMap[column.id] }))
+    .filter(
+      ({ column, filter }) =>
+        filter?.mode === getFilterMode(column) && isColumnFilterActive(filter),
+    )
 
   if (!keywords.length && !activeFilters.length) {
     return null
@@ -251,6 +256,25 @@ export function getCategoryOptions(rows: ReadonlyArray<TableRow>, columnId: stri
   addValues(rows)
 
   const result = [...values].sort(collator.compare)
+  return result
+}
+
+/**
+ * What a category filter offers: the values its column's cells show (see getCategoryOptions), then the values chosen
+ * that no cell shows any more, which are listed in absentValues. A chosen value can be missing after a refresh (no row
+ * has it now, e.g. the last failure was dealt with), or from a kept filter or a link (e.g. a value since renamed or
+ * removed). It stays chosen, and listed, so the filter never leaves rows out without showing why, and the user can
+ * clear it; dropping it would show every row instead, and lose the choice when rows with the value come back.
+ */
+export function getCategoryFilterOptions(
+  cellValues: ReadonlyArray<string>,
+  filter: ColumnFilter | undefined,
+): { options: Array<string>; absentValues: Array<string> } {
+  const available = new Set(cellValues)
+  const absentValues =
+    filter?.mode === 'category' ? filter.values.filter((value) => !available.has(value)) : []
+
+  const result = { options: [...cellValues, ...absentValues], absentValues }
   return result
 }
 
