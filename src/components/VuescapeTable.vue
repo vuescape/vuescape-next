@@ -35,6 +35,7 @@ import {
   createRowFilter,
   FILTER_TEXT_DELAY_MS,
   filterTree,
+  getBooleanFilterOptions,
   getCategoryFilterOptions,
   getCategoryOptions,
   getFilterMode,
@@ -284,6 +285,19 @@ const columnIdToCategoryOptionsMap = computed(
             getCategoryOptions(localState.rows, column.id),
             columnIdToFilterMap.value[column.id],
           ),
+        ]),
+    ),
+)
+
+// The values each boolean filter offers, from all the rows too, as the text the column shows for them
+const columnIdToBooleanOptionsMap = computed(
+  () =>
+    new Map(
+      filterableColumns.value
+        .filter((column) => getFilterMode(column) === 'boolean')
+        .map((column) => [
+          column.id,
+          getBooleanFilterOptions(localState.rows, column.id, columnIdToFilterMap.value[column.id]),
         ]),
     ),
 )
@@ -959,6 +973,7 @@ watch(rowFilter, () => {
                   :label="getColumnLabel(column)"
                   :options="columnIdToCategoryOptionsMap.get(column.id)?.options ?? []"
                   :absentOptions="columnIdToCategoryOptionsMap.get(column.id)?.absentValues ?? []"
+                  :booleanOptions="columnIdToBooleanOptionsMap.get(column.id)"
                   :filter="columnIdToFilterMap[column.id]"
                   @update:filter="setColumnFilter(column.id, $event)"
                 />

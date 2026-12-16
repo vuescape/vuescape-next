@@ -2,9 +2,11 @@ import { describe, expect, it } from 'vitest'
 
 import type { TableColumn } from '../../models/dynamic-ui/TableColumn'
 import type { TableRow } from '../../models/dynamic-ui/TableRow'
+import type { ColumnFilter } from '../tableFilter'
 import {
   createRowFilter,
   filterTree,
+  getBooleanFilterOptions,
   getCategoryFilterOptions,
   getCategoryOptions,
   getCellDate,
@@ -320,6 +322,49 @@ describe('getCategoryOptions', () => {
 
     // Assert
     expect(actual).toEqual(['Failed', 'Mapped', 'Parsing'])
+  })
+})
+
+describe('getBooleanFilterOptions', () => {
+  function lockRow(id: string, isLocked: boolean | null, childRows?: Array<TableRow>): TableRow {
+    const cell =
+      isLocked === null
+        ? { displayValue: '' }
+        : {
+            displayValue: isLocked ? 'Locked' : 'Unlocked',
+            comparableValue: { booleanValue: isLocked },
+          }
+    return { id, cells: { lock: cell }, childRows }
+  }
+
+  it("should offer true, then false, as the text the cells show, child rows' too", () => {
+    const actual = getBooleanFilterOptions(
+      [lockRow('1', null), lockRow('2', false, [lockRow('2a', true)])],
+      'lock',
+      undefined,
+    )
+
+    expect(actual).toEqual([
+      { label: 'Locked', value: true },
+      { label: 'Unlocked', value: false },
+    ])
+  })
+
+  it('should leave out a value no cell has', () => {
+    const actual = getBooleanFilterOptions([lockRow('1', false)], 'lock', undefined)
+
+    expect(actual).toEqual([{ label: 'Unlocked', value: false }])
+  })
+
+  it('should keep the chosen value when no cell has it, as Yes or No', () => {
+    const filter: ColumnFilter = { mode: 'boolean', value: true }
+
+    const actual = getBooleanFilterOptions([lockRow('1', false)], 'lock', filter)
+
+    expect(actual).toEqual([
+      { label: 'Yes', value: true },
+      { label: 'Unlocked', value: false },
+    ])
   })
 })
 

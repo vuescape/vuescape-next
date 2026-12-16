@@ -3,7 +3,8 @@
  * TableColumnFilter @component
  *
  * This is a Vue Single File Component (SFC) that renders the filter in a table column's header, by the column's filter
- * mode (see getFilterMode): text to look for, the values to keep, a range of days, or yes or no. Text applies once the
+ * mode (see getFilterMode): text to look for, the values to keep, a range of days, or one of two values (a boolean's,
+ * as the text the column shows for each). Text applies once the
  * user stops typing. The range of days has quick picks below its calendar: Today, Week (the last 7 days) and Month (the
  * last month), each ending today, with Clear and Done beside them. The calendar stays open until both days are picked,
  * and a pick list for more picks; Done (or Escape, or clicking elsewhere) closes either before that. A chosen value no row has now stays in the pick list, marked
@@ -21,7 +22,7 @@ import MultiSelect from 'primevue/multiselect'
 import Select from 'primevue/select'
 import { computed, ref, watch } from 'vue'
 import type { TableColumn } from '../models/dynamic-ui/TableColumn'
-import type { ColumnFilter, DateFilterPreset } from '../utils/tableFilter'
+import type { BooleanFilterOption, ColumnFilter, DateFilterPreset } from '../utils/tableFilter'
 import { FILTER_TEXT_DELAY_MS, getDateFilterPresetRange, getFilterMode } from '../utils/tableFilter'
 
 const props = defineProps<{
@@ -33,6 +34,8 @@ const props = defineProps<{
   options: ReadonlyArray<string>
   /** The options chosen that no row has now, marked as such. Undefined: none. */
   absentOptions?: ReadonlyArray<string>
+  /** The values a boolean filter offers, each as the text the column shows for it. Undefined: none. */
+  booleanOptions?: ReadonlyArray<BooleanFilterOption>
   /** What the user has chosen. Undefined: nothing. */
   filter: ColumnFilter | undefined
 }>()
@@ -43,11 +46,6 @@ const datePresets: ReadonlyArray<{ label: string; value: DateFilterPreset }> = [
   { label: 'Today', value: 'today' },
   { label: 'Week', value: 'week' },
   { label: 'Month', value: 'month' },
-]
-
-const booleanOptions = [
-  { label: 'Yes', value: true },
-  { label: 'No', value: false },
 ]
 
 /** What this uses of PrimeVue's (4.5.5) own state in DatePicker and MultiSelect, which have no props for it. */
@@ -240,7 +238,7 @@ watch(
     <Select
       v-else-if="mode === 'boolean'"
       :modelValue="booleanValue"
-      :options="booleanOptions"
+      :options="[...(props.booleanOptions ?? [])]"
       :ariaLabel="ariaLabel"
       optionLabel="label"
       optionValue="value"

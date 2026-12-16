@@ -1241,7 +1241,10 @@ describe('VuescapeTable.vue search and filters', () => {
     expect(wrapper.find('input[aria-label="Search Name"]').exists()).toBe(true)
     expect(wrapper.findComponent(MultiSelect).props('options')).toEqual(['Failed', 'Parsing'])
     expect(wrapper.findComponent(DatePicker).props('selectionMode')).toBe('range')
-    expect(wrapper.findComponent(Select).props('options')).toHaveLength(2)
+    expect(wrapper.findComponent(Select).props('options')).toEqual([
+      { label: 'Yes', value: true },
+      { label: 'No', value: false },
+    ])
   })
 
   it('should keep the rows that pass every filter', async () => {

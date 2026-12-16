@@ -278,6 +278,52 @@ export function getCategoryFilterOptions(
   return result
 }
 
+/** A value a yes-or-no filter offers, and the text the column's cells show for it. */
+export interface BooleanFilterOption {
+  label: string
+  value: boolean
+}
+
+// Only for a chosen value no cell shows, whose text the column doesn't give
+const DEFAULT_BOOLEAN_LABELS = { true: 'Yes', false: 'No' }
+
+/**
+ * What a boolean filter offers for a column: true, then false, each as the text its cells show for it (e.g. "Locked"),
+ * child rows' included. A value no cell has isn't offered, unless it's the one chosen, so the filter never leaves rows
+ * out without showing why (see getCategoryFilterOptions).
+ */
+export function getBooleanFilterOptions(
+  rows: ReadonlyArray<TableRow>,
+  columnId: string,
+  filter: ColumnFilter | undefined,
+): Array<BooleanFilterOption> {
+  const valueToLabelMap = new Map<boolean, string>()
+  const addLabels = (rowsToRead: ReadonlyArray<TableRow>) => {
+    for (const row of rowsToRead) {
+      if (valueToLabelMap.size === 2) {
+        return
+      }
+      const cell = row.cells[columnId]
+      const value = cell?.comparableValue?.booleanValue
+      const text = getCellText(cell)
+      if (value != null && text !== '' && !valueToLabelMap.has(value)) {
+        valueToLabelMap.set(value, text)
+      }
+      addLabels(row.childRows ?? [])
+    }
+  }
+  addLabels(rows)
+
+  const chosenValue = filter?.mode === 'boolean' ? filter.value : null
+  const result = [true, false]
+    .filter((value) => valueToLabelMap.has(value) || value === chosenValue)
+    .map((value) => ({
+      label: valueToLabelMap.get(value) ?? DEFAULT_BOOLEAN_LABELS[`${value}`],
+      value,
+    }))
+  return result
+}
+
 /**
  * How many rows a table shows, e.g. "12 rows", or "3 of 12 rows" when a search or filter leaves some out. Counts
  * top-level rows.
