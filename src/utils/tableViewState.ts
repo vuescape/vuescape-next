@@ -63,6 +63,21 @@ const RESERVED_QUERY_KEYS: ReadonlyArray<string> = [
 const DATE_RANGE_SEPARATOR = '..'
 const queryDatePattern = /^(\d{4})-(\d{2})-(\d{2})$/
 
+// Starts a text filter in the query, e.g. ~report, to tell it from a picked value: the column may be given the other
+// filter mode by the time the query is read (see getFilterMode), and a picked value is the whole of what a cell shows
+const TEXT_FILTER_PREFIX = '~'
+// Starts a picked value that itself starts with one of these prefixes, e.g. =~$budget.xlsx
+const PICKED_VALUE_PREFIX = '='
+
+function toQueryPickedValue(value: string): string {
+  const needsPrefix = value.startsWith(TEXT_FILTER_PREFIX) || value.startsWith(PICKED_VALUE_PREFIX)
+  return needsPrefix ? `${PICKED_VALUE_PREFIX}${value}` : value
+}
+
+function fromQueryPickedValue(value: string): string {
+  return value.startsWith(PICKED_VALUE_PREFIX) ? value.slice(PICKED_VALUE_PREFIX.length) : value
+}
+
 function getQueryFilterColumns(shape: TableViewShape): Array<TableColumn> {
   const result = (shape.columns ?? []).filter(
     (column) => column.isFilterable && !RESERVED_QUERY_KEYS.includes(column.id),
@@ -106,9 +121,9 @@ function parseQueryDate(text: string): Date | null {
 function toQueryFilterValue(filter: ColumnFilter): string | Array<string> {
   switch (filter.mode) {
     case 'string':
-      return filter.text
+      return `${TEXT_FILTER_PREFIX}${filter.text}`
     case 'category':
-      return [...filter.values]
+      return filter.values.map(toQueryPickedValue)
     case 'date':
       return `${formatQueryDate(filter.from)}${DATE_RANGE_SEPARATOR}${formatQueryDate(filter.to)}`
     case 'boolean':
@@ -119,8 +134,9 @@ function toQueryFilterValue(filter: ColumnFilter): string | Array<string> {
 /**
  * The query of a table's view state: a value for each of its keys that's in use (see getTableViewQueryKeys), and
  * undefined for each that isn't, to remove it from the page's query (see replaceRouteQuery). E.g.
- * `q=acme&sort=-processed&status=Failed&status=On%20Hold&processed=2026-12-01..2026-12-11&file=report`: a category
- * filter repeats its key for each value, and a date filter's range leaves out an open end.
+ * `q=acme&sort=-processed&status=Failed&status=On%20Hold&processed=2026-12-01..2026-12-11&file=~report`: a category
+ * filter repeats its key for each value, a date filter's range leaves out an open end, and a text filter's text
+ * follows a ~.
  */
 export function toTableViewQuery(state: TableViewState, shape: TableViewShape): RouteQueryPatch {
   const result: RouteQueryPatch = {}
@@ -133,7 +149,7 @@ export function toTableViewQuery(state: TableViewState, shape: TableViewShape): 
   for (const column of getQueryFilterColumns(shape)) {
     const filter = state.columnIdToFilterMap[column.id]
     result[column.id] =
-      filter && filter.mode === getFilterMode(column) && isColumnFilterActive(filter)
+      filter && filter.mode === getFilterMode(column, filter) && isColumnFilterActive(filter)
         ? toQueryFilterValue(filter)
         : undefined
   }
@@ -149,10 +165,14 @@ function getQueryValues(value: LocationQueryValue | Array<LocationQueryValue> | 
 function fromQueryFilterValue(column: TableColumn, values: Array<string>): ColumnFilter | null {
   const [first] = values
   switch (getFilterMode(column)) {
+    // By how the value is written, not which of the two modes the column has now (see TEXT_FILTER_PREFIX)
     case 'string':
-      return first ? { mode: 'string', text: first } : null
     case 'category': {
-      const categories = values.filter(Boolean)
+      if (first?.startsWith(TEXT_FILTER_PREFIX)) {
+        const text = first.slice(TEXT_FILTER_PREFIX.length)
+        return text ? { mode: 'string', text } : null
+      }
+      const categories = values.map(fromQueryPickedValue).filter(Boolean)
       return categories.length ? { mode: 'category', values: categories } : null
     }
     case 'date': {

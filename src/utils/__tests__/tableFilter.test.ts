@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 
 import type { TableColumn } from '../../models/dynamic-ui/TableColumn'
 import type { TableRow } from '../../models/dynamic-ui/TableRow'
-import type { ColumnFilter } from '../tableFilter'
+import type { ColumnFilter, ColumnFilterMode } from '../tableFilter'
 import {
   createRowFilter,
   filterTree,
@@ -11,6 +11,7 @@ import {
   getCategoryOptions,
   getCellDate,
   getDateFilterPresetRange,
+  getEmptyFilter,
   getFilterMode,
   getKeywords,
   getRowCountText,
@@ -62,6 +63,36 @@ describe('getFilterMode', () => {
   it("should be the column's filter mode, or string when it has none", () => {
     expect(getFilterMode({ id: 'a', filterMode: 'date' })).toBe('date')
     expect(getFilterMode({ id: 'a' })).toBe('string')
+  })
+
+  it.each<[TableColumn['filterMode'], ColumnFilter, ColumnFilterMode]>([
+    ['category', { mode: 'string', text: 'abc' }, 'string'],
+    ['string', { mode: 'category', values: ['Abcd'] }, 'category'],
+    [undefined, { mode: 'category', values: ['Abcd'] }, 'category'],
+    // Emptied by the user
+    ['category', { mode: 'string', text: '' }, 'string'],
+    // Not both read from the text shown
+    ['date', { mode: 'string', text: 'abc' }, 'date'],
+    ['string', { mode: 'boolean', value: true }, 'string'],
+  ])(
+    'should be, for a %s column with the filter %o, %s: a text or category filter keeps its own',
+    (filterMode, filter, expected) => {
+      expect(getFilterMode({ id: 'a', filterMode }, filter)).toBe(expected)
+    },
+  )
+})
+
+describe('getEmptyFilter', () => {
+  it.each<ColumnFilter>([
+    { mode: 'string', text: 'abc' },
+    { mode: 'category', values: ['Abcd'] },
+    { mode: 'date', from: new Date(2026, 11, 1), to: null },
+    { mode: 'boolean', value: false },
+  ])('should be a filter in the same mode that leaves no row out: %o', (filter) => {
+    const actual = getEmptyFilter(filter)
+
+    expect(actual.mode).toBe(filter.mode)
+    expect(isColumnFilterActive(actual)).toBe(false)
   })
 })
 
@@ -239,10 +270,24 @@ describe('createRowFilter', () => {
 
   it("should ignore a filter made for another filter mode than its column's, e.g. kept from before it changed", () => {
     const systemUnderTest = createRowFilter(columns, '', {
-      name: { mode: 'category', values: ['Acme'] },
+      name: { mode: 'boolean', value: true },
     })
 
     expect(systemUnderTest).toBeNull()
+  })
+
+  it('should keep the rows a text filter keeps when its column now has a pick of values', () => {
+    // Arrange
+    const systemUnderTest = createRowFilter(columns, '', {
+      state: { mode: 'string', text: 'pars' },
+    })
+
+    // Act
+    const actual = rows.filter((r) => systemUnderTest?.(r))
+
+    // Assert
+    expect(ids(actual)).toEqual(ids(rows.filter((r) => r.cells.state.displayValue === 'Parsing')))
+    expect(actual.length).toBeGreaterThan(0)
   })
 })
 

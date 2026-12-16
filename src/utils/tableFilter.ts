@@ -30,11 +30,42 @@ export interface FilteredRows {
   ancestorRowIds: Set<string>
 }
 
+// Both read the text a column's cells show, so either works on any column the other does
+const isShownTextMode = (mode: ColumnFilterMode) => mode === 'string' || mode === 'category'
+
 /**
  * A column's filter mode. A filterable column without one filters on its text.
+ *
+ * A server can choose between text and category by how many values the column has, so its choice can change with the
+ * rows (e.g. a refresh). One the user has a filter in keeps that filter's mode instead: text can't always be turned
+ * into values to pick, nor values into text, and the rows shown would change. That holds once the user empties the
+ * filter too, so its box isn't swapped for another as they type.
+ *
+ * @param column - The column.
+ * @param filter - What the user has chosen in the column's filter. Undefined: nothing yet.
  */
-export function getFilterMode(column: TableColumn): ColumnFilterMode {
-  return column.filterMode ?? 'string'
+export function getFilterMode(
+  column: TableColumn,
+  filter?: ColumnFilter | undefined,
+): ColumnFilterMode {
+  const mode = column.filterMode ?? 'string'
+  return filter && isShownTextMode(filter.mode) && isShownTextMode(mode) ? filter.mode : mode
+}
+
+/**
+ * A filter with nothing chosen, in the same mode, so its column keeps it (see getFilterMode).
+ */
+export function getEmptyFilter({ mode }: ColumnFilter): ColumnFilter {
+  switch (mode) {
+    case 'string':
+      return { mode, text: '' }
+    case 'category':
+      return { mode, values: [] }
+    case 'date':
+      return { mode, from: null, to: null }
+    case 'boolean':
+      return { mode, value: null }
+  }
 }
 
 /**
@@ -179,8 +210,8 @@ export function getDateFilterPresetRange(
  * Whether a row matches a search and its columns' filters, or null when neither leaves any row out.
  *
  * @param columns - The table's columns. Only the filterable ones' filters apply, and only when made for the column's
- * filter mode: a filter kept from before the column's mode changed (e.g. a column that became a category one when it
- * came to have few values) is left out rather than filter rows in a way its column's filter can't show.
+ * filter mode (see getFilterMode): a filter kept from before the column's mode changed (e.g. a text column that became
+ * a date one) is left out rather than filter rows in a way its column's filter can't show.
  * @param search - What the user searched for. Empty when the table has no search.
  * @param columnIdToFilterMap - The columns' filters, by column id.
  */
@@ -195,7 +226,7 @@ export function createRowFilter(
     .map((column) => ({ column, columnId: column.id, filter: columnIdToFilterMap[column.id] }))
     .filter(
       ({ column, filter }) =>
-        filter?.mode === getFilterMode(column) && isColumnFilterActive(filter),
+        filter?.mode === getFilterMode(column, filter) && isColumnFilterActive(filter),
     )
 
   if (!keywords.length && !activeFilters.length) {

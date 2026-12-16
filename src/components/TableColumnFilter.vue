@@ -4,8 +4,8 @@
  *
  * This is a Vue Single File Component (SFC) that renders the filter in a table column's header, by the column's filter
  * mode (see getFilterMode): text to look for, the values to keep, a range of days, or one of two values (a boolean's,
- * as the text the column shows for each). Text applies once the
- * user stops typing. The range of days has quick picks below its calendar: Today, Week (the last 7 days) and Month (the
+ * as the text the column shows for each). A column that comes to have the other of the first two modes keeps the one the
+ * user has a filter in. Text applies once the user stops typing. The range of days has quick picks below its calendar: Today, Week (the last 7 days) and Month (the
  * last month), each ending today, with Clear and Done beside them. The calendar stays open until both days are picked,
  * and a pick list for more picks; Done (or Escape, or clicking elsewhere) closes either before that. A chosen value no row has now stays in the pick list, marked
  * "no rows", so the user sees why rows are left out and can clear it (see getCategoryFilterOptions).
@@ -62,7 +62,7 @@ interface PickerOverlay {
 const datePickerRef = ref<InstanceType<typeof DatePicker> | null>(null)
 const multiSelectRef = ref<InstanceType<typeof MultiSelect> | null>(null)
 
-const mode = computed(() => getFilterMode(props.column))
+const mode = computed(() => getFilterMode(props.column, props.filter))
 const ariaLabel = computed(() => `Filter ${props.label}`)
 
 // The text as typed, which the filter gets once the user stops typing
@@ -152,7 +152,7 @@ watch(
 watch(
   () => props.filter,
   (filter) => {
-    if (!filter) {
+    if (!filter || (filter.mode === 'string' && filter.text === '')) {
       text.value = ''
     }
   },

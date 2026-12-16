@@ -56,7 +56,7 @@ describe('toTableViewQuery', () => {
     expect(toTableViewQuery(state, shape)).toEqual({
       q: 'acme hotels',
       sort: '-processed',
-      file: 'report',
+      file: '~report',
       status: ['Failed', 'On Hold, waiting'],
       processed: '2026-12-01..2026-12-11',
       onHold: 'false',
@@ -80,7 +80,7 @@ describe('toTableViewQuery', () => {
       ...INITIAL_TABLE_VIEW_STATE,
       columnIdToFilterMap: {
         processed: { mode: 'date', from: new Date(2026, 11, 1), to: null },
-        status: { mode: 'string', text: 'Failed' },
+        status: { mode: 'boolean', value: true },
       },
       sort: { columnId: 'file', order: 1 },
     }
@@ -109,6 +109,24 @@ describe('fromTableViewQuery', () => {
     expect(actual).toEqual({ ...state, columnIdToFilterMap: { file, status, processed, onHold } })
   })
 
+  it('should read back a text filter as text and picked values as picked, whichever of the two its column has now', () => {
+    // Arrange: file has a text filter, and status a pick of values
+    const { columnIdToFilterMap } = {
+      columnIdToFilterMap: {
+        file: { mode: 'category', values: ['a.xlsx', '~$b.xlsx', '=c.xlsx'] },
+        status: { mode: 'string', text: '~fail' },
+      },
+    } satisfies Partial<TableViewState>
+    const query = toTableViewQuery({ ...INITIAL_TABLE_VIEW_STATE, columnIdToFilterMap }, shape)
+
+    // Act
+    const actual = fromTableViewQuery(query as Record<string, string | Array<string>>, shape)
+
+    // Assert
+    expect(query).toMatchObject({ file: ['a.xlsx', '=~$b.xlsx', '==c.xlsx'], status: '~~fail' })
+    expect(actual.columnIdToFilterMap).toEqual(columnIdToFilterMap)
+  })
+
   it('should read one category as a list of one, and an open-ended date range', () => {
     const actual = fromTableViewQuery({ status: 'Failed', processed: '..2026-12-11' }, shape)
 
@@ -128,7 +146,7 @@ describe('fromTableViewQuery', () => {
         onHold: 'maybe',
         notes: 'not filterable',
         tab: 'onboarding',
-        file: '',
+        file: '~',
       },
       { columns, isSearchable: false },
     )

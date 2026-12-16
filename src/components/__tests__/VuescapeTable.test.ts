@@ -1301,6 +1301,74 @@ describe('VuescapeTable.vue search and filters', () => {
     expect(getRowCount(wrapper)).toBe('3 of 4 rows')
   })
 
+  // As a server does when a column comes to have more, or fewer, values
+  function withStateFilterMode(filterMode: TableColumn['filterMode']) {
+    return queueColumns.map((column) =>
+      column.id === 'state' ? { ...column, filterMode } : column,
+    )
+  }
+
+  it('should keep picked values, and offer the new ones, when a refresh makes their column a text one', async () => {
+    // Arrange
+    const wrapper = mountQueue()
+    wrapper.findComponent(MultiSelect).vm.$emit('update:modelValue', ['Failed', 'Parsing'])
+    await nextTick()
+
+    // Act
+    await wrapper.setProps({
+      columns: withStateFilterMode('string'),
+      rows: [...queueRows, queueRow('4', 'Dune Resorts', 'Mapped', '2026-12-06T10:00:00', false)],
+    })
+
+    // Assert
+    expect(getShownRowIds(wrapper)).toEqual(['1', '2', '3'])
+    expect(wrapper.findComponent(MultiSelect).props('modelValue')).toEqual(['Failed', 'Parsing'])
+    expect(wrapper.findComponent(MultiSelect).props('options')).toEqual([
+      'Failed',
+      'Mapped',
+      'Parsing',
+    ])
+  })
+
+  it('should keep a text filter, also once cleared, when a refresh makes its column a pick of values', async () => {
+    // Arrange
+    vi.useFakeTimers()
+    const wrapper = mountQueue({ columns: withStateFilterMode('string') })
+    // PrimeVue makes the header again once its columns register
+    await nextTick()
+    const findStateBox = () => wrapper.find<HTMLInputElement>('input[aria-label="Search State"]')
+    await findStateBox().setValue('pars')
+    vi.advanceTimersByTime(FILTER_TEXT_DELAY_MS)
+    await nextTick()
+
+    // Act
+    await wrapper.setProps({ columns: withStateFilterMode('category') })
+
+    // Assert
+    expect(findStateBox().element.value).toBe('pars')
+    expect(getShownRowIds(wrapper)).toEqual(['1', '3'])
+
+    // Act
+    await wrapper.findComponent(Button).trigger('click')
+
+    // Assert
+    expect(findStateBox().element.value).toBe('')
+    expect(getShownRowIds(wrapper)).toEqual(['1', '2', '3'])
+  })
+
+  it("should take the column's new filter when a refresh changes it and the user has none in it", async () => {
+    // Arrange
+    const wrapper = mountQueue({ columns: withStateFilterMode('string') })
+    expect(wrapper.findComponent(MultiSelect).exists()).toBe(false)
+
+    // Act
+    await wrapper.setProps({ columns: withStateFilterMode('category') })
+
+    // Assert
+    expect(wrapper.findComponent(MultiSelect).exists()).toBe(true)
+    expect(wrapper.find('input[aria-label="Search State"]').exists()).toBe(false)
+  })
+
   describe('view state', () => {
     const sortableColumns = queueColumns.map((column) =>
       column.id === 'modified' ? { ...column, isSortable: true } : column,

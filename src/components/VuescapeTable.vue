@@ -38,6 +38,7 @@ import {
   getBooleanFilterOptions,
   getCategoryFilterOptions,
   getCategoryOptions,
+  getEmptyFilter,
   getFilterMode,
   getRowCountText,
 } from '../utils/tableFilter'
@@ -278,7 +279,9 @@ const columnIdToCategoryOptionsMap = computed(
   () =>
     new Map(
       filterableColumns.value
-        .filter((column) => getFilterMode(column) === 'category')
+        .filter(
+          (column) => getFilterMode(column, columnIdToFilterMap.value[column.id]) === 'category',
+        )
         .map((column) => [
           column.id,
           getCategoryFilterOptions(
@@ -313,11 +316,16 @@ function setColumnFilter(columnId: string, filter: ColumnFilter) {
   columnIdToFilterMap.value = { ...columnIdToFilterMap.value, [columnId]: filter }
 }
 
-// At once, rather than once the search would apply
+// At once, rather than once the search would apply. Each column keeps the filter mode it has (see getFilterMode).
 function clearFilters() {
   searchText.value = ''
   search.value = ''
-  columnIdToFilterMap.value = {}
+  columnIdToFilterMap.value = Object.fromEntries(
+    Object.entries(columnIdToFilterMap.value).map(([columnId, filter]) => [
+      columnId,
+      getEmptyFilter(filter),
+    ]),
+  )
 }
 
 // Counts every row of a tree, not just the visible ones, so expanding rows can't switch the scroller's mode
