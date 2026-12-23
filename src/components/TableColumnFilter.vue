@@ -5,7 +5,7 @@
  * This is a Vue Single File Component (SFC) that renders the filter in a table column's header, by the column's filter
  * mode (see getFilterMode): text to look for, the values to keep, a range of days, or one of two values (a boolean's,
  * as the text the column shows for each). A column that comes to have the other of the first two modes keeps the one the
- * user has a filter in. Text applies once the user stops typing. The range of days has quick picks below its calendar: Today, Week (the last 7 days) and Month (the
+ * user has a filter in. Text applies once the user stops typing, and clearing it (its ×) at once. The range of days has quick picks below its calendar: Today, Week (the last 7 days) and Month (the
  * last month), each ending today, with Clear and Done beside them. The calendar stays open until both days are picked,
  * and a pick list for more picks; Done (or Escape, or clicking elsewhere) closes either before that. A chosen value no row has now stays in the pick list, marked
  * "no rows", so the user sees why rows are left out and can clear it (see getCategoryFilterOptions).
@@ -17,11 +17,11 @@ export default {}
 import { useDebounceFn } from '@vueuse/core'
 import Button from 'primevue/button'
 import DatePicker from 'primevue/datepicker'
-import InputText from 'primevue/inputtext'
 import MultiSelect from 'primevue/multiselect'
 import Select from 'primevue/select'
 import { computed, ref, watch } from 'vue'
 import type { TableColumn } from '../models/dynamic-ui/TableColumn'
+import SearchInput from './SearchInput.vue'
 import type { BooleanFilterOption, ColumnFilter, DateFilterPreset } from '../utils/tableFilter'
 import { FILTER_TEXT_DELAY_MS, getDateFilterPresetRange, getFilterMode } from '../utils/tableFilter'
 
@@ -41,6 +41,12 @@ const props = defineProps<{
 }>()
 
 const emit = defineEmits<{ 'update:filter': [filter: ColumnFilter] }>()
+
+/** The most values a pick list offers without Select All. */
+const SELECT_ALL_MAX_HIDDEN_OPTIONS = 4
+
+/** The most values a pick list offers without a search box. */
+const SEARCH_MAX_HIDDEN_OPTIONS = 10
 
 const datePresets: ReadonlyArray<{ label: string; value: DateFilterPreset }> = [
   { label: 'Today', value: 'today' },
@@ -63,6 +69,11 @@ const datePickerRef = ref<InstanceType<typeof DatePicker> | null>(null)
 const multiSelectRef = ref<InstanceType<typeof MultiSelect> | null>(null)
 
 const mode = computed(() => getFilterMode(props.column, props.filter))
+
+// Select All is for picking all but a few values. A short list's values are as quick to pick one by one, and picking
+// every one is the same as picking none.
+const hasSelectAll = computed(() => props.options.length > SELECT_ALL_MAX_HIDDEN_OPTIONS)
+const hasSearch = computed(() => props.options.length > SEARCH_MAX_HIDDEN_OPTIONS)
 const ariaLabel = computed(() => `Filter ${props.label}`)
 
 // The text as typed, which the filter gets once the user stops typing
@@ -85,6 +96,13 @@ const booleanValue = computed(() => (props.filter?.mode === 'boolean' ? props.fi
 function setText(value: string | null | undefined) {
   text.value = value ?? ''
   void emitText(text.value)
+}
+
+// At once, rather than once the text would apply. The pending text, if any, applies as cleared too.
+function clearText() {
+  text.value = ''
+  void emitText('')
+  emit('update:filter', { mode: 'string', text: '' })
 }
 
 function setCategoryValues(values: Array<string> | null | undefined) {
@@ -161,14 +179,13 @@ watch(
 
 <template>
   <div class="vuescape-table-column-filter">
-    <InputText
+    <SearchInput
       v-if="mode === 'string'"
       :modelValue="text"
-      :aria-label="`Search ${props.label}`"
-      placeholder="Search"
-      size="small"
+      :ariaLabel="`Search ${props.label}`"
       fluid
       @update:modelValue="setText"
+      @clear="clearText"
     />
     <MultiSelect
       v-else-if="mode === 'category'"
@@ -176,7 +193,8 @@ watch(
       :modelValue="categoryValues"
       :options="[...props.options]"
       :ariaLabel="ariaLabel"
-      :filter="props.options.length > 10"
+      :filter="hasSearch"
+      :showToggleAll="hasSelectAll"
       :maxSelectedLabels="1"
       overlayClass="vuescape-table-column-filter__overlay"
       selectedItemsLabel="{0} selected"
@@ -257,6 +275,13 @@ watch(
   margin-left: 0.5rem;
   color: var(--p-text-muted-color);
   font-size: 0.75rem;
+}
+/* The pick lists' clear ×, drawn as big as the text filter's (SearchInput's). That one is Font Awesome's light xmark at
+   the small box's font size, which draws 5/8 of it; PrimeVue's × draws 11/14 of its box, so the box is 0.8 of that size. */
+.vuescape-table-column-filter .p-multiselect-clear-icon,
+.vuescape-table-column-filter .p-select-clear-icon {
+  width: calc(var(--p-form-field-sm-font-size) * 0.8);
+  height: calc(var(--p-form-field-sm-font-size) * 0.8);
 }
 /* Wide enough for a date range, without widening a column for its filter alone */
 .vuescape-table-column-filter {

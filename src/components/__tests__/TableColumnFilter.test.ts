@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { nextTick } from 'vue'
 import type { TableColumn } from '../../models/dynamic-ui/TableColumn'
 import type { ColumnFilter } from '../../utils/tableFilter'
+import { FILTER_TEXT_DELAY_MS } from '../../utils/tableFilter'
 import TableColumnFilter from '../TableColumnFilter.vue'
 
 describe('TableColumnFilter', () => {
@@ -102,6 +103,39 @@ describe('TableColumnFilter', () => {
       ])
       expect(options[2].getAttribute('aria-selected')).toBe('true')
       wrapper.unmount()
+    })
+
+    it('should offer Select All from 5 values, and a search box from 11', async () => {
+      // Arrange
+      const options = Array.from({ length: 11 }, (_, index) => `Value ${index}`)
+
+      async function getHeader(optionCount: number) {
+        const { wrapper } = await mountPickList({ options: options.slice(0, optionCount) })
+        const header = document.body.querySelector('.p-multiselect-header')
+        const result = {
+          hasSelectAll: !!header?.querySelector('.p-checkbox'),
+          hasSearch: !!header?.querySelector('input.p-multiselect-filter'),
+        }
+        wrapper.unmount()
+        document.body.innerHTML = ''
+        return result
+      }
+
+      // Act
+      const actual = [
+        await getHeader(4),
+        await getHeader(5),
+        await getHeader(10),
+        await getHeader(11),
+      ]
+
+      // Assert
+      expect(actual).toEqual([
+        { hasSelectAll: false, hasSearch: false },
+        { hasSelectAll: true, hasSearch: false },
+        { hasSelectAll: true, hasSearch: false },
+        { hasSelectAll: true, hasSearch: true },
+      ])
     })
 
     it('should close for Done, without changing the filter', async () => {
@@ -271,6 +305,34 @@ describe('TableColumnFilter', () => {
 
       // Assert
       expect(wrapper.emitted('update:filter')).toEqual([[{ mode: 'date', from: null, to: null }]])
+      wrapper.unmount()
+    })
+  })
+
+  describe('a text filter', () => {
+    const column: TableColumn = { id: 'entity', isFilterable: true }
+
+    afterEach(() => {
+      vi.useRealTimers()
+    })
+
+    it('should clear at once for its clear button, even before the text typed applies', async () => {
+      // Arrange
+      vi.useFakeTimers()
+      const wrapper = mount(TableColumnFilter, {
+        props: { column, label: 'Entity', options: [], filter: undefined },
+        global: { plugins: [PrimeVue] },
+      })
+      await wrapper.find('input[aria-label="Search Entity"]').setValue('acme')
+
+      // Act
+      await wrapper.find('button[aria-label="Clear the search"]').trigger('click')
+      vi.advanceTimersByTime(FILTER_TEXT_DELAY_MS)
+
+      // Assert
+      expect(wrapper.emitted('update:filter')?.at(0)).toEqual([{ mode: 'string', text: '' }])
+      expect(wrapper.emitted('update:filter')?.every(([filter]) => filter.text === '')).toBe(true)
+      expect((wrapper.find('input').element as HTMLInputElement).value).toBe('')
       wrapper.unmount()
     })
   })

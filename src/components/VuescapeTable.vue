@@ -20,9 +20,6 @@ import Button from 'primevue/button'
 import Column from 'primevue/column'
 import ColumnGroup from 'primevue/columngroup'
 import DataTable from 'primevue/datatable'
-import IconField from 'primevue/iconfield'
-import InputIcon from 'primevue/inputicon'
-import InputText from 'primevue/inputtext'
 import Row from 'primevue/row'
 import type { DataTableSortEvent, DataTableStateEvent } from 'primevue/datatable'
 import { routeLocationKey, routerKey } from 'vue-router'
@@ -30,6 +27,7 @@ import type { VuescapeTableProps } from '../models/componentProps/VuescapeTableP
 import type { TableRow } from '../models/dynamic-ui/TableRow'
 
 import PaneComponentRenderer from './PaneComponentRenderer.vue'
+import SearchInput from './SearchInput.vue'
 import TableColumnFilter from './TableColumnFilter.vue'
 import {
   createRowFilter,
@@ -316,10 +314,15 @@ function setColumnFilter(columnId: string, filter: ColumnFilter) {
   columnIdToFilterMap.value = { ...columnIdToFilterMap.value, [columnId]: filter }
 }
 
-// At once, rather than once the search would apply. Each column keeps the filter mode it has (see getFilterMode).
-function clearFilters() {
+// At once, rather than once the search would apply
+function clearSearch() {
   searchText.value = ''
   search.value = ''
+}
+
+// At once, rather than once the search would apply. Each column keeps the filter mode it has (see getFilterMode).
+function clearFilters() {
+  clearSearch()
   columnIdToFilterMap.value = Object.fromEntries(
     Object.entries(columnIdToFilterMap.value).map(([columnId, filter]) => [
       columnId,
@@ -823,15 +826,13 @@ watch(rowFilter, () => {
         class="vuescape-table__toolbar"
         :class="{ 'vuescape-table__toolbar--elsewhere': !!toolbarTargetSelector }"
       >
-        <IconField v-if="props.isSearchable">
-          <InputIcon class="fa-light fa-magnifying-glass" />
-          <InputText
-            v-model="searchText"
-            aria-label="Search the table"
-            placeholder="Search"
-            size="small"
-          />
-        </IconField>
+        <SearchInput
+          v-if="props.isSearchable"
+          v-model="searchText"
+          ariaLabel="Search the table"
+          hasSearchIcon
+          @clear="clearSearch"
+        />
         <Button
           v-if="isFiltered"
           label="Clear filters"

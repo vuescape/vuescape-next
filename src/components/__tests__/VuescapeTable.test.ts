@@ -1135,6 +1135,27 @@ describe('VuescapeTable.vue search and filters', () => {
     expect(wrapper.findComponent(Button).exists()).toBe(false)
   })
 
+  it('should clear only the search, at once, for the search box clear button', async () => {
+    // Arrange
+    const wrapper = mountQueue({
+      isSearchable: true,
+      initialViewState: {
+        search: 'cedar',
+        columnIdToFilterMap: { state: { mode: 'category', values: ['Parsing'] } },
+        sort: null,
+      },
+    })
+    const searchBox = wrapper.find('input[aria-label="Search the table"]')
+    expect(getShownRowIds(wrapper)).toEqual(['3'])
+
+    // Act
+    await wrapper.find('button[aria-label="Clear the search"]').trigger('click')
+
+    // Assert
+    expect((searchBox.element as HTMLInputElement).value).toBe('')
+    expect(getShownRowIds(wrapper)).toEqual(['1', '3'])
+  })
+
   it('should not search when the table has no search box', () => {
     const wrapper = mountQueue()
 
