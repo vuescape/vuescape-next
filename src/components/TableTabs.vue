@@ -18,8 +18,9 @@
  * A tab may be deferred: it has no table, only an onSelectAction that loads its content. A load action
  * (action.load) gets the tab with its table from the host (LoadActionHandlerKey) every time the tab is
  * shown, so its rows are never older than the last switch to it: only the shown tab's table is kept, and
- * the tabs may come with the table of the one shown first, saving its first load. The load also updates
- * that tab's label and badge, not the other tabs'. Meanwhile the tab shows a spinner, or a Try again
+ * the tabs may come with the table of the one shown first, saving its first load. The load gets either
+ * the tab, which updates its label and badge, or the page's report layouts with that tab shown (see
+ * readLoadedTableTabs), which update every tab's label and badge. Meanwhile the tab shows a spinner, or a Try again
  * button when the load fails. Another action, e.g. a navigation to the route that renders the report
  * with that tab's table, is performed as it is. The tab named by activeTabId is shown initially, or else
  * the first tab with a table.
@@ -63,6 +64,8 @@ import {
 import vLoading from '../directives/loading'
 import { useRetainedField } from '../composables/useRetainedField'
 import { isTableStateInQuery } from '../stores/useRetainQueryStore'
+import { readLoadedTableTabs } from '../utils/loadedTableTabs'
+import type { LoadedTableTabs } from '../utils/loadedTableTabs'
 import { replaceRouteQuery } from '../utils/routeQuery'
 import { getTableViewQueryKeys, INITIAL_TABLE_VIEW_STATE } from '../utils/tableViewState'
 import type { TableViewState } from '../utils/tableViewState'
@@ -197,10 +200,10 @@ async function loadTabAsync(tabId: string) {
 
   const load = { tabId, hasFailed: false }
   tabLoad.value = load
-  let newTab: TableTab | null = null
+  let loaded: LoadedTableTabs | undefined
   try {
     if (loadActionHandler) {
-      newTab = (await loadActionHandler(action)) as TableTab | null
+      loaded = readLoadedTableTabs(await loadActionHandler(action), props.id, tabId)
     } else {
       console.error('No LoadActionHandlerKey is provided to load the tab from', action.payload.url)
     }
@@ -212,11 +215,15 @@ async function loadTabAsync(tabId: string) {
     return
   }
 
-  if (newTab?.table) {
-    const { label, badge } = newTab
+  const newTab = loaded?.tab
+  if (loaded && newTab?.table) {
     // Its rows may have changed since the user scrolled them
     tableToInitialScrollPositionMap.delete(tabId)
-    tabIdToLoadedTitleMap.value = new Map(tabIdToLoadedTitleMap.value).set(tabId, { label, badge })
+    const titles = new Map(tabIdToLoadedTitleMap.value)
+    for (const { id, label, badge } of loaded.titles) {
+      titles.set(id, { label, badge })
+    }
+    tabIdToLoadedTitleMap.value = titles
     loadedTab.value = { ...newTab, id: tabId }
     tabLoad.value = undefined
   } else {

@@ -561,16 +561,17 @@ describe('TableTabsComponent', () => {
 
       // Resolves each load when the test says, with the tab and its table unless told otherwise
       function createLoader() {
-        const pending: Array<{ action: LoadAction; resolve: (tab: TableTab | null) => void }> = []
+        const pending: Array<{ action: LoadAction; resolve: (content: unknown) => void }> = []
         const handler = vi.fn(
           (action: LoadAction) =>
             new Promise<unknown>((resolve) => pending.push({ action, resolve })),
         )
-        async function resolveNext(tab?: TableTab | null) {
+        // The content is the tab, unless told otherwise (e.g. the page's report layouts)
+        async function resolveNext(content?: unknown) {
           const { action, resolve } = pending.shift()!
           const id = new URL(action.payload.url).searchParams.get('tab')!
           resolve(
-            tab === undefined ? { id, label: `Loaded ${id}`, table: loadedTable(id) } : tab,
+            content === undefined ? { id, label: `Loaded ${id}`, table: loadedTable(id) } : content,
           )
           await flushPromises()
         }
@@ -639,6 +640,86 @@ describe('TableTabsComponent', () => {
 
         // Assert
         expect(findTables()).toHaveLength(1)
+      })
+
+      it("should update every tab's label when the load gets the page's report layouts", async () => {
+        // Arrange
+        const { handler, resolveNext } = createLoader()
+        wrapper = mountWithLoader(
+          {
+            id: 'testTabSet',
+            tabs: [
+              { ...loadTab('tab1'), label: 'Tab 1 (1)', table },
+              { ...loadTab('tab2'), label: 'Tab 2 (2)' },
+            ],
+          },
+          handler,
+        )
+        await flushPromises()
+
+        const reportLayouts = [
+          {
+            id: 'report',
+            content: {
+              id: 'report',
+              sections: [
+                {
+                  id: 'section',
+                  items: [
+                    {
+                      components: [
+                        {
+                          typeName: 'component.tableTabs',
+                          payload: {
+                            id: 'testTabSet',
+                            tabs: [
+                              { ...loadTab('tab1'), label: 'Tab 1 (5)' },
+                              {
+                                ...loadTab('tab2'),
+                                label: 'Tab 2 (3)',
+                                table: loadedTable('tab2'),
+                              },
+                            ],
+                            activeTabId: 'tab2',
+                          },
+                        },
+                      ],
+                    },
+                  ],
+                },
+              ],
+            },
+          },
+        ]
+
+        // Act
+        await selectTab(1)
+        await resolveNext(reportLayouts)
+
+        // Assert
+        expect(findTables()[0].attributes('id')).toBe('testTabSet::tab2::')
+        expect(wrapper.findAll('button.p-tab').map((button) => button.text())).toEqual([
+          'Tab 1 (5)',
+          'Tab 2 (3)',
+        ])
+      })
+
+      it("should fail the load when the page's report layouts don't have the tab set", async () => {
+        // Arrange
+        const { handler, resolveNext } = createLoader()
+        wrapper = mountWithLoader(
+          { id: 'testTabSet', tabs: [{ id: 'tab1', label: 'Loaded', table }, loadTab('tab2')] },
+          handler,
+        )
+        await flushPromises()
+
+        // Act
+        await selectTab(1)
+        await resolveNext([{ id: 'report', content: { id: 'report', sections: [] } }])
+
+        // Assert
+        expect(findTables()).toHaveLength(0)
+        expect(wrapper.text()).toContain('Try again')
       })
 
       it('should show the table a tab came with at first, and load it when the user comes back', async () => {
